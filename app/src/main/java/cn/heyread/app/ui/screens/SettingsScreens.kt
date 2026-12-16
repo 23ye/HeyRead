@@ -1,5 +1,10 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.motion.LocalMotionEnabled
+import cn.heyread.app.ui.components.rememberScrollChromeState
+import cn.heyread.app.ui.components.rememberScrollChromeConnection
+import cn.heyread.app.ui.components.ScrollChromePage
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -118,6 +124,8 @@ fun MineSettingsContent(
   onOpenStory: (Story) -> Unit,
   onClearHistory: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
+  onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onOpenCategory: ((SettingsCategory) -> Unit)? = null,
   selectedCategory: SettingsCategory? = null,
@@ -139,11 +147,13 @@ fun MineSettingsContent(
   val category = localCategory
   BackHandler(enabled = category != null && isCurrentPage) { selectedCategoryName = null }
   Column(Modifier.fillMaxSize().testTag("mine-settings-root")) {
-    PageTopBar(
-      category?.title ?: "我的",
-      isRoot = category == null,
-      onBack = { selectedCategoryName = null },
-    )
+    if (category != SettingsCategory.LocalHistory) {
+      PageTopBar(
+        category?.title ?: "我的",
+        isRoot = category == null,
+        onBack = { selectedCategoryName = null },
+      )
+    }
     Box(Modifier.weight(1f).fillMaxWidth()) {
       stateHolder.SaveableStateProvider(category?.name ?: "overview") {
         if (category == null) {
@@ -173,6 +183,8 @@ fun MineSettingsContent(
             onHomeLayoutChange = onHomeLayoutChange,
             onAccentChange = onAccentChange,
             onMotionChange = onMotionChange,
+            onScrollChromeEnabledChange = onScrollChromeEnabledChange,
+            onScrollChromeScopeChange = onScrollChromeScopeChange,
             onNoImagesChange = onNoImagesChange,
             onGatewaySave = { onGatewaySave(gatewayDraft) },
             onClearCache = onClearCache,
@@ -185,6 +197,7 @@ fun MineSettingsContent(
             onRemoveFont = onRemoveFont,
             onContentBlockingAction = onContentBlockingAction,
             isCurrentPage = isCurrentPage,
+            showTopBar = category == SettingsCategory.LocalHistory,
           )
         }
       }
@@ -437,6 +450,8 @@ fun SettingsCategoryScreen(
   onClearHistory: () -> Unit,
   onBack: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
+  onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onImportFont: () -> Unit = {},
   onRemoveFont: (String) -> Unit = {},
@@ -444,6 +459,7 @@ fun SettingsCategoryScreen(
   fontPickerPending: Boolean = false,
   isCurrentPage: Boolean = true,
   scrollState: ScrollState = rememberScrollState(),
+  showTopBar: Boolean = false,
 ) {
   var pendingRemovalId by remember { mutableStateOf<String?>(null) }
   val pendingFont = ui.importedFonts.firstOrNull { it.id == pendingRemovalId }
@@ -452,50 +468,69 @@ fun SettingsCategoryScreen(
       pendingRemovalId = null
     }
   }
-  Column(
-    Modifier.fillMaxWidth()
-      .testTag("settings-category-${categoryTag(category)}")
-      .verticalScroll(scrollState)
-      .padding(horizontal = 18.dp, vertical = 14.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    when (category) {
-      SettingsCategory.Appearance ->
-        AppearanceSettings(
-          ui,
-          onThemeChange,
-          onHomeLayoutChange,
-          onAccentChange,
-          onMotionChange,
-          onNoImagesChange,
-          onReadingPreferencesChange,
-          onImportFont,
-          { pendingRemovalId = it },
-          !ui.fontBusy && !fontPickerPending,
-        )
-      SettingsCategory.Data ->
-        DataSettings(
-          ui,
-          gatewayValue,
-          advanced,
-          onGatewayChange,
-          onAdvancedChange,
-          onGatewaySave,
-          onClearCache,
-        )
-      SettingsCategory.ContentBlocking ->
-        ContentBlockingSettings(ui, onContentBlockingAction, isCurrentPage)
-      SettingsCategory.LocalHistory -> {
-        cancelSharedCoverOnScroll(
-          scrollState,
-          LocalSharedCoverEntryId.current,
-          LocalSharedCoverCoordinator.current,
-        )
-        LocalHistorySettings(ui, onOpenStory, onClearHistory, onRetryHistory, isCurrentPage)
+  val chrome = rememberScrollChromeState(
+    showTopBar && category == SettingsCategory.LocalHistory && ui.history.isNotEmpty() &&
+      ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
+    "top",
+    LocalMotionEnabled.current,
+    category,
+  )
+  val chromeConnection = rememberScrollChromeConnection(
+    chrome, scrollState, isCurrentPage, ui.historyLoading || ui.historyBusy,
+  )
+  ScrollChromePage(
+    chrome = chrome,
+    modifier = Modifier.fillMaxWidth(),
+    topBar = { if (showTopBar) PageTopBar(category.title, isRoot = false, onBack = onBack) },
+  ) { topOverlayHeight ->
+    Column(
+      Modifier.fillMaxWidth()
+        .testTag("settings-category-${categoryTag(category)}")
+        .nestedScroll(chromeConnection)
+        .verticalScroll(scrollState)
+        .padding(start = 18.dp, end = 18.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      when (category) {
+        SettingsCategory.Appearance ->
+          AppearanceSettings(
+            ui,
+            onThemeChange,
+            onHomeLayoutChange,
+            onAccentChange,
+            onMotionChange,
+            onScrollChromeEnabledChange,
+            onScrollChromeScopeChange,
+            onNoImagesChange,
+            onReadingPreferencesChange,
+            onImportFont,
+            { pendingRemovalId = it },
+            !ui.fontBusy && !fontPickerPending,
+          )
+        SettingsCategory.Data ->
+          DataSettings(
+            ui,
+            gatewayValue,
+            advanced,
+            onGatewayChange,
+            onAdvancedChange,
+            onGatewaySave,
+            onClearCache,
+          )
+        SettingsCategory.ContentBlocking ->
+          ContentBlockingSettings(ui, onContentBlockingAction, isCurrentPage)
+        SettingsCategory.LocalHistory -> {
+          cancelSharedCoverOnScroll(
+            scrollState,
+            LocalSharedCoverEntryId.current,
+            LocalSharedCoverCoordinator.current,
+          )
+          LocalHistorySettings(ui, onOpenStory, onClearHistory, onRetryHistory, isCurrentPage)
+        }
+        SettingsCategory.About -> AboutSettings()
       }
-      SettingsCategory.About -> AboutSettings()
+      TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("返回我的") }
     }
-    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("返回我的") }
   }
   MotionAlertDialog(
     visible = pendingFont != null && isCurrentPage && !ui.fontBusy,
@@ -854,6 +889,8 @@ private fun AppearanceSettings(
   onHomeLayoutChange: (HomeLayout) -> Unit,
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
+  onScrollChromeEnabledChange: (Boolean) -> Unit,
+  onScrollChromeScopeChange: (String) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit,
   onImportFont: () -> Unit,
@@ -920,6 +957,28 @@ private fun AppearanceSettings(
     ToggleRow("settings-motion", "界面动效", "页面转场、列表入场和按压反馈", ui.motionEnabled, onMotionChange)
     GroupDivider()
     ToggleRow("settings-no-images", "无图模式", "不加载资讯封面，节省流量", ui.noImages, onNoImagesChange)
+  }
+  SettingsGroup {
+    ToggleRow(
+      "settings-scroll-chrome",
+      "智能沉浸滚动",
+      "滚动资讯、正文、评论或列表时自动收起页面栏",
+      ui.scrollChromeEnabled,
+      onScrollChromeEnabledChange,
+    )
+    GroupDivider()
+    Column(Modifier.selectableGroup()) {
+      listOf("top" to "仅顶栏", "bottom" to "仅底栏", "both" to "顶栏和底栏").forEach { (value, label) ->
+        OptionRow(
+          "settings-scroll-chrome-$value",
+          label,
+          selected = ui.scrollChromeScope == value,
+          enabled = ui.scrollChromeEnabled,
+        ) {
+          onScrollChromeScopeChange(value)
+        }
+      }
+    }
   }
 }
 

@@ -38,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +77,9 @@ import cn.heyread.app.ui.components.AnimatedImage
 import cn.heyread.app.ui.components.CaptchaChallengeDialog
 import cn.heyread.app.ui.components.ContentBlockingNotice
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
+import cn.heyread.app.ui.components.LocalScrollChrome
+import cn.heyread.app.ui.components.ScrollChromePage
+import cn.heyread.app.ui.components.rememberScrollChromeConnection
 import cn.heyread.app.ui.components.PageTopBar
 import cn.heyread.app.ui.components.rememberContentBlockingList
 import cn.heyread.app.ui.motion.HomeLayoutPaginationGate
@@ -383,37 +391,59 @@ fun DynamicFeedScreen(
           }
         }
     }
-    Column(Modifier.fillMaxSize().pageInputGate(isCurrentPage).testTag("dynamic-feed-screen")) {
-      PageTopBar("动态", isRoot = true, onBack = {})
-      Row(
-        Modifier.fillMaxWidth()
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        FilterChip(
-          selected = state.mode == DynamicFeedMode.FOLLOWING,
-          onClick = { viewModel.selectMode(DynamicFeedMode.FOLLOWING) },
-          label = { Text("关注") },
-          modifier = Modifier.testTag("dynamic-mode-following"),
-          colors = dynamicFilterChipColors(),
-        )
-        FilterChip(
-          selected = state.mode == DynamicFeedMode.RECOMMENDED,
-          onClick = { viewModel.selectMode(DynamicFeedMode.RECOMMENDED, displayWidth) },
-          label = { Text("推荐") },
-          modifier = Modifier.testTag("dynamic-mode-recommended"),
-          colors = dynamicFilterChipColors(),
-        )
-      }
+    val scrollChrome = LocalScrollChrome.current
+    val followedRefreshing =
+      state.followedUsers.refreshing ||
+        if (state.selectedAuthor != null) state.selectedAuthorContent?.refreshing == true
+        else state.following.refreshing
+    val refreshing =
+      if (state.mode == DynamicFeedMode.FOLLOWING) followedRefreshing
+      else state.recommendations.refreshing
+    val chromeConnection =
+      rememberScrollChromeConnection(scrollChrome, listState, isCurrentPage, refreshing)
+    ScrollChromePage(
+      chrome = scrollChrome,
+      modifier = Modifier.fillMaxSize().pageInputGate(isCurrentPage).testTag("dynamic-feed-screen"),
+      initialTopHeight = 128.dp,
+      topBar = {
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+          PageTopBar("动态", isRoot = true, onBack = {})
+          Row(
+            Modifier.fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
+              .padding(horizontal = 24.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FilterChip(
+              selected = state.mode == DynamicFeedMode.FOLLOWING,
+              onClick = { viewModel.selectMode(DynamicFeedMode.FOLLOWING) },
+              label = { Text("关注") },
+              modifier = Modifier.testTag("dynamic-mode-following"),
+              colors = dynamicFilterChipColors(),
+            )
+            FilterChip(
+              selected = state.mode == DynamicFeedMode.RECOMMENDED,
+              onClick = { viewModel.selectMode(DynamicFeedMode.RECOMMENDED, displayWidth) },
+              label = { Text("推荐") },
+              modifier = Modifier.testTag("dynamic-mode-recommended"),
+              colors = dynamicFilterChipColors(),
+            )
+          }
+        }
+      },
+    ) { topOverlayHeight ->
       when (state.mode) {
         DynamicFeedMode.FOLLOWING -> {
           when {
             state.sessionRestoring ->
-              MessagePanel("正在恢复账号状态…", modifier = Modifier.testTag("dynamic-follow-restoring"))
+              MessagePanel(
+                "正在恢复账号状态…",
+                modifier = Modifier.padding(top = topOverlayHeight).testTag("dynamic-follow-restoring"),
+              )
             state.accountUserId == null ->
               Column(
                 Modifier.fillMaxSize()
+                  .padding(top = topOverlayHeight)
                   .padding(horizontal = 24.dp, vertical = 20.dp)
                   .testTag("dynamic-follow-login-required"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -431,11 +461,9 @@ fun DynamicFeedScreen(
                 ui = ui,
                 listState = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                isRefreshing =
-                  state.followedUsers.refreshing ||
-                    if (state.selectedAuthor != null)
-                      state.selectedAuthorContent?.refreshing == true
-                    else state.following.refreshing,
+                isRefreshing = followedRefreshing,
+                topOverlayHeight = topOverlayHeight,
+                chromeConnection = chromeConnection,
                 header = {
                   item(key = "dynamic-followed-users") {
                     FollowedUsersHeader(
@@ -458,6 +486,7 @@ fun DynamicFeedScreen(
                   }
                 },
                 onRefresh = {
+                  scrollChrome?.show()
                   if (state.selectedAuthor == null) viewModel.refreshFollowing()
                   else viewModel.refreshSelectedAuthor()
                   viewModel.refreshFollowedUsers()
@@ -525,7 +554,13 @@ fun DynamicFeedScreen(
             listState = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             displayWidth = displayWidth,
+            topOverlayHeight = topOverlayHeight,
+            chromeConnection = chromeConnection,
             viewModel = viewModel,
+            onRefresh = {
+              scrollChrome?.show()
+              viewModel.refresh(displayWidth)
+            },
             onOpenStory = onOpenStory,
             selectedStoryIdentity = selectedStoryIdentity,
             blocking = recommendationBlocking,
@@ -544,21 +579,38 @@ private fun RecommendedFeedList(
   listState: androidx.compose.foundation.lazy.LazyListState,
   modifier: Modifier,
   displayWidth: Int,
+  topOverlayHeight: Dp,
+  chromeConnection: NestedScrollConnection,
   viewModel: DynamicFeedViewModel,
+  onRefresh: () -> Unit,
   onOpenStory: (Story) -> Unit,
   selectedStoryIdentity: String?,
   blocking: cn.heyread.app.ui.components.ContentBlockingListState,
   onManualLoadMore: () -> Unit,
 ) {
+  val pullState = rememberPullToRefreshState()
   PullToRefreshBox(
     isRefreshing = state.refreshing,
-    onRefresh = { viewModel.refresh(displayWidth) },
+    onRefresh = onRefresh,
+    state = pullState,
+    indicator = {
+      PullToRefreshDefaults.Indicator(
+        state = pullState,
+        isRefreshing = state.refreshing,
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+      )
+    },
     modifier = modifier.testTag("dynamic-recommend-list"),
   ) {
     LazyColumn(
       state = listState,
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+      modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
+      contentPadding = PaddingValues(
+        start = 18.dp,
+        end = 18.dp,
+        top = topOverlayHeight + 12.dp,
+        bottom = 12.dp,
+      ),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       item(key = "dynamic-recommend-source") {
@@ -612,6 +664,8 @@ private fun FollowedFeedList(
   listState: androidx.compose.foundation.lazy.LazyListState,
   modifier: Modifier,
   isRefreshing: Boolean,
+  topOverlayHeight: Dp,
+  chromeConnection: NestedScrollConnection,
   header: LazyListScope.() -> Unit,
   onRefresh: () -> Unit,
   onRetry: () -> Unit,
@@ -627,15 +681,29 @@ private fun FollowedFeedList(
   onAuthorCaptchaDismiss: () -> Unit,
   onAuthorCaptchaResult: (Long, CaptchaCallbackResult) -> Unit,
 ) {
+  val pullState = rememberPullToRefreshState()
   PullToRefreshBox(
     isRefreshing = isRefreshing,
     onRefresh = onRefresh,
+    state = pullState,
+    indicator = {
+      PullToRefreshDefaults.Indicator(
+        state = pullState,
+        isRefreshing = isRefreshing,
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+      )
+    },
     modifier = modifier.testTag("dynamic-follow-list"),
   ) {
     LazyColumn(
       state = listState,
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+      modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection),
+      contentPadding = PaddingValues(
+        start = 18.dp,
+        end = 18.dp,
+        top = topOverlayHeight + 12.dp,
+        bottom = 12.dp,
+      ),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       header()

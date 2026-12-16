@@ -1,5 +1,6 @@
 package cn.heyread.app.ui.screens
 
+import androidx.compose.ui.Alignment
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -64,6 +68,11 @@ import cn.heyread.app.ui.components.ContentBlockingScope
 import cn.heyread.app.ui.components.LocalContentBlockingCardActions
 import cn.heyread.app.ui.components.LocalPaneContentActive
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
+import cn.heyread.app.ui.components.LocalScrollChrome
+import cn.heyread.app.ui.components.ScrollChromePage
+import cn.heyread.app.ui.components.ScrollChromeState
+import cn.heyread.app.ui.components.rememberScrollChromeState
+import cn.heyread.app.ui.components.rememberScrollChromeConnection
 import cn.heyread.app.ui.components.MediaImageThumbnail
 import cn.heyread.app.ui.components.MediaPreviewDialog
 import cn.heyread.app.ui.components.MotionAlertDialog
@@ -150,6 +159,7 @@ fun FeedScreen(
     LocalSharedCoverCoordinator.current,
   )
   val motion = LocalMotionEnabled.current
+  val scrollChrome = LocalScrollChrome.current
   val searchFocusRequester = remember { FocusRequester() }
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
@@ -158,6 +168,7 @@ fun FeedScreen(
   val steamSearchItemIndex = 1 + if (feed.source == Source.DEMO) 1 else 0
   fun focusSteamSearch() {
     if (!games || !isCurrentPage) return
+    scrollChrome?.show()
     scope.launch {
       if (motion) listState.animateScrollToItem(steamSearchItemIndex)
       else listState.scrollToItem(steamSearchItemIndex)
@@ -172,6 +183,8 @@ fun FeedScreen(
     scope.launch { if (motion) listState.animateScrollToItem(0) else listState.scrollToItem(0) }
   }
   LaunchedEffect(feedTab, isCurrentPage) { if (isCurrentPage) vm.ensureFeedLoaded(feedTab) }
+  val chromeConnection =
+    rememberScrollChromeConnection(scrollChrome, listState, isCurrentPage, feed.refreshing)
   val listIdentity = "feed:$title:${feed.source}:${feed.channel}:${feed.steamAppId}"
   val blocking =
     rememberContentBlockingList(
@@ -248,19 +261,32 @@ fun FeedScreen(
           vm.loadMore(feedTab)
       }
   }
-  Column(
-    Modifier.fillMaxSize()
+  ScrollChromePage(
+    chrome = scrollChrome,
+    modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .pageInputGate(isCurrentPage)
-  ) {
-    PageTopBar(if (games) "游戏" else "发现", isRoot = true, onBack = {}) {
-      IconButton(onClick = { if (games) focusSteamSearch() else onSearch() }) {
-        Icon(Icons.Filled.Search, if (games) "搜索 Steam 游戏" else "搜索内容")
+      .pageInputGate(isCurrentPage),
+    topBar = {
+      PageTopBar(if (games) "游戏" else "发现", isRoot = true, onBack = {}) {
+        IconButton(onClick = { if (games) focusSteamSearch() else onSearch() }) {
+          Icon(Icons.Filled.Search, if (games) "搜索 Steam 游戏" else "搜索内容")
+        }
       }
-    }
+    },
+  ) { topOverlayHeight ->
+    val pullState = rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
       isRefreshing = feed.refreshing,
+      state = pullState,
+      indicator = {
+        PullToRefreshDefaults.Indicator(
+          state = pullState,
+          isRefreshing = feed.refreshing,
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+        )
+      },
       onRefresh = {
+        scrollChrome?.show()
         homeLayoutGate = homeLayoutGate.userScrolled()
         vm.refresh(feedTab)
       },
@@ -268,8 +294,8 @@ fun FeedScreen(
     ) {
       LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().testTag("feed-story-list"),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 20.dp),
+        modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("feed-story-list"),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         item {
@@ -1259,33 +1285,55 @@ fun SearchScreen(
           vm.loadMore()
       }
   }
-  Column(
-    Modifier.fillMaxSize()
+  val chrome = rememberScrollChromeState(
+    ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom" && visibleStories.isNotEmpty(),
+    "top", motion, listIdentity,
+  )
+  val chromeConnection = rememberScrollChromeConnection(
+    chrome, listState, isCurrentPage, state.refreshing || state.searching || state.captchaRequired,
+  )
+  ScrollChromePage(
+    chrome = chrome,
+    modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
       .imePadding()
-      .pageInputGate(isCurrentPage)
-  ) {
-    PageTopBar("搜索", isRoot = false, onBack = onBack) {
-      if (state.captchaRequired) {
-        TextButton(
-          onClick = vm::openCaptchaDialog,
-          enabled = !state.captchaVerifying,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("search-captcha-start"),
-        ) {
-          Text(if (state.captchaVerifying) "验证中" else "开始验证")
+      .pageInputGate(isCurrentPage),
+    topBar = {
+      PageTopBar("搜索", isRoot = false, onBack = onBack) {
+        if (state.captchaRequired) {
+          TextButton(
+            onClick = vm::openCaptchaDialog,
+            enabled = !state.captchaVerifying,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("search-captcha-start"),
+          ) {
+            Text(if (state.captchaVerifying) "验证中" else "开始验证")
+          }
         }
       }
-    }
+    },
+  ) { topOverlayHeight ->
+    val pullState = rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
       isRefreshing = state.refreshing,
-      onRefresh = vm::refresh,
+      state = pullState,
+      indicator = {
+        PullToRefreshDefaults.Indicator(
+          state = pullState,
+          isRefreshing = state.refreshing,
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+        )
+      },
+      onRefresh = {
+        chrome.show()
+        vm.refresh()
+      },
       modifier = Modifier.weight(1f),
     ) {
       LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("search-result-list"),
         verticalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight),
       ) {
         item {
           Column {
@@ -1515,6 +1563,8 @@ fun SearchScreen(
   }
 }
 
+private val LocalDetailChromeTopPadding = staticCompositionLocalOf { 0.dp }
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 internal fun DetailPagerPages(
@@ -1527,6 +1577,8 @@ internal fun DetailPagerPages(
   onPageScrollStarted: () -> Unit = {},
   bodyContent: @Composable () -> Unit,
   commentsContent: @Composable () -> Unit,
+  chrome: ScrollChromeState? = null,
+  header: @Composable () -> Unit = {},
 ) {
   val parentPaneActive = LocalPaneContentActive.current
   val pagerScope = rememberCoroutineScope()
@@ -1543,58 +1595,67 @@ internal fun DetailPagerPages(
     snapshotFlow { state.isScrollInProgress }
       .collect { scrolling -> if (scrolling) currentOnPageScrollStarted() }
   }
-  Column(modifier) {
-    if (pageCount > 1) {
-      TabRow(
-        selectedTabIndex = state.currentPage,
-        modifier = Modifier.testTag("article-detail-tabs"),
-        indicator = { tabPositions ->
-          val tabDistance = tabPositions[1].left - tabPositions[0].left
-          val indicatorWidth = tabPositions[0].width
-          val physicalDirection =
-            if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-          val moving = state.isScrollInProgress
-          Box(
-            Modifier.fillMaxWidth()
-              .wrapContentSize(Alignment.BottomStart)
-              .width(indicatorWidth)
-              .height(2.dp)
-              .then(
-                if (moving) {
-                  Modifier.graphicsLayer {
-                    val logicalPage =
-                      (state.currentPage + state.currentPageOffsetFraction).coerceIn(
-                        0f,
-                        (pageCount - 1).toFloat(),
-                      )
-                    translationX =
-                      physicalDirection * (tabPositions[0].left + tabDistance * logicalPage).toPx()
-                  }
-                } else {
-                  Modifier.offset(x = tabPositions[state.currentPage].left)
-                }
+  ScrollChromePage(
+    chrome = chrome,
+    modifier = modifier,
+    initialTopHeight = if (pageCount > 1) 112.dp else 64.dp,
+    topBar = {
+      Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        header()
+        if (pageCount > 1) {
+          TabRow(
+            selectedTabIndex = state.currentPage,
+            modifier = Modifier.testTag("article-detail-tabs"),
+            indicator = { tabPositions ->
+              val tabDistance = tabPositions[1].left - tabPositions[0].left
+              val indicatorWidth = tabPositions[0].width
+              val physicalDirection =
+                if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+              val moving = state.isScrollInProgress
+              Box(
+                Modifier.fillMaxWidth()
+                  .wrapContentSize(Alignment.BottomStart)
+                  .width(indicatorWidth)
+                  .height(2.dp)
+                  .then(
+                    if (moving) {
+                      Modifier.graphicsLayer {
+                        val logicalPage =
+                          (state.currentPage + state.currentPageOffsetFraction).coerceIn(
+                            0f,
+                            (pageCount - 1).toFloat(),
+                          )
+                        translationX =
+                          physicalDirection * (tabPositions[0].left + tabDistance * logicalPage).toPx()
+                      }
+                    } else {
+                      Modifier.offset(x = tabPositions[state.currentPage].left)
+                    }
+                  )
+                  .background(MaterialTheme.colorScheme.primary)
+                  .testTag("article-detail-indicator")
               )
-              .background(MaterialTheme.colorScheme.primary)
-              .testTag("article-detail-indicator")
-          )
-        },
-      ) {
-        Tab(
-          selected = state.currentPage == 0,
-          onClick = { selectPage(0) },
-          enabled = routeActive && parentPaneActive,
-          modifier = Modifier.testTag("article-tab-body"),
-          text = { Text("正文") },
-        )
-        Tab(
-          selected = state.currentPage == 1,
-          onClick = { selectPage(1) },
-          enabled = routeActive && parentPaneActive,
-          modifier = Modifier.testTag("article-tab-comments"),
-          text = { Text(commentLabel) },
-        )
+            },
+          ) {
+            Tab(
+              selected = state.currentPage == 0,
+              onClick = { selectPage(0) },
+              enabled = routeActive && parentPaneActive,
+              modifier = Modifier.testTag("article-tab-body"),
+              text = { Text("正文") },
+            )
+            Tab(
+              selected = state.currentPage == 1,
+              onClick = { selectPage(1) },
+              enabled = routeActive && parentPaneActive,
+              modifier = Modifier.testTag("article-tab-comments"),
+              text = { Text(commentLabel) },
+            )
+          }
+        }
       }
-    }
+    },
+  ) { topOverlayHeight ->
     HorizontalPager(
       state = state,
       modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1611,7 +1672,9 @@ internal fun DetailPagerPages(
             .then(if (pageActive) Modifier else Modifier.semantics { hideFromAccessibility() })
             .pageInputGate(pageInputActive)
         ) {
-          if (page == 0) bodyContent() else commentsContent()
+          CompositionLocalProvider(LocalDetailChromeTopPadding provides topOverlayHeight) {
+            if (page == 0) bodyContent() else commentsContent()
+          }
         }
       }
     }
@@ -1902,32 +1965,25 @@ fun DetailScreen(
           accountViewModel.loadMoreComments(s)
       }
   }
+  val detailChrome = rememberScrollChromeState(
+    enabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
+    scope = "top",
+    motionEnabled = detailMotion,
+    sessionKey = key to pagerState.settledPage,
+  )
+  val detailChromeSuspended =
+    pagerState.isScrollInProgress || showCommentSheet || gameState.captchaRequired || gameState.captchaDialogOpen
+  val commentsRefreshing = signedInHeybox && key in account.commentRefreshing
+  val bodyChromeConnection =
+    rememberScrollChromeConnection(detailChrome, detailList, bodyPageActive, detailChromeSuspended)
+  val commentsChromeConnection = rememberScrollChromeConnection(
+    detailChrome, commentsList, commentsPageActive, detailChromeSuspended || commentsRefreshing,
+  )
   Column(
     Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
       .pageInputGate(isCurrentPage)
   ) {
-    PageTopBar("文章详情", isRoot = false, onBack = onBack) {
-      if (gameState.captchaRequired && !gameState.captchaVerifying) {
-        TextButton(
-          onClick = articleGameViewModel::openCaptchaDialog,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("article-game-captcha-start"),
-        ) {
-          Text("开始验证")
-        }
-      }
-      IconButton(onClick = onShare) { Icon(Icons.AutoMirrored.Filled.Send, "分享文章") }
-      ContentBlockingQuickAdd(
-        targets = contentBlockTargets,
-        ui = ui,
-        isCurrentPage = isCurrentPage,
-        identityKey = "$key:${account.session?.userId.orEmpty()}:${account.revision}",
-        keywordPrefill = s.title,
-        keywordTooLong = s.title.length > 100,
-        disabled = !ui.contentBlockingLoaded,
-        onAction = vm::onContentBlockingAction,
-      )
-    }
     DetailPagerPages(
       state = pagerState,
       pageCount = detailPageCount,
@@ -1936,10 +1992,45 @@ fun DetailScreen(
       commentLabel = "评论${social.commentCount?.let { " · $it" } ?: ""}",
       modifier = Modifier.weight(1f),
       onPageScrollStarted = { sharedCoverCoordinator?.cancelForEntry(sharedCoverEntryId) },
+      chrome = detailChrome,
+      header = {
+        PageTopBar("文章详情", isRoot = false, onBack = onBack) {
+          if (gameState.captchaRequired && !gameState.captchaVerifying) {
+            TextButton(
+              onClick = articleGameViewModel::openCaptchaDialog,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("article-game-captcha-start"),
+            ) {
+              Text("开始验证")
+            }
+          }
+          IconButton(onClick = onShare) { Icon(Icons.AutoMirrored.Filled.Send, "分享文章") }
+          ContentBlockingQuickAdd(
+            targets = contentBlockTargets,
+            ui = ui,
+            isCurrentPage = isCurrentPage,
+            identityKey = "$key:${account.session?.userId.orEmpty()}:${account.revision}",
+            keywordPrefill = s.title,
+            keywordTooLong = s.title.length > 100,
+            disabled = !ui.contentBlockingLoaded,
+            onAction = vm::onContentBlockingAction,
+          )
+        }
+      },
       bodyContent = {
+        val topOverlayHeight = LocalDetailChromeTopPadding.current
+        val pullState = rememberPullToRefreshState()
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
           isRefreshing = false,
+          state = pullState,
+          indicator = {
+            PullToRefreshDefaults.Indicator(
+              state = pullState,
+              isRefreshing = false,
+              modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+            )
+          },
           onRefresh = {
+            detailChrome.show()
             if (signedInHeybox) accountViewModel.loadFullArticle(s, force = true)
             else vm.detail(s, force = true)
           },
@@ -1947,8 +2038,8 @@ fun DetailScreen(
         ) {
           LazyColumn(
             state = detailList,
-            modifier = Modifier.fillMaxSize().testTag("article-body-list"),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 18.dp),
+            modifier = Modifier.fillMaxSize().nestedScroll(bodyChromeConnection).testTag("article-body-list"),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             item(key = "detail-cover-item:$key") {
@@ -2301,15 +2392,28 @@ fun DetailScreen(
         }
       },
       commentsContent = {
+        val topOverlayHeight = LocalDetailChromeTopPadding.current
+        val pullState = rememberPullToRefreshState()
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-          isRefreshing = signedInHeybox && key in account.commentRefreshing,
-          onRefresh = { if (signedInHeybox) accountViewModel.refreshComments(s) else onLogin() },
+          isRefreshing = commentsRefreshing,
+          state = pullState,
+          indicator = {
+            PullToRefreshDefaults.Indicator(
+              state = pullState,
+              isRefreshing = commentsRefreshing,
+              modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+            )
+          },
+          onRefresh = {
+            detailChrome.show()
+            if (signedInHeybox) accountViewModel.refreshComments(s) else onLogin()
+          },
           modifier = Modifier.fillMaxSize(),
         ) {
           LazyColumn(
             state = commentsList,
-            modifier = Modifier.fillMaxSize().testTag("article-comments-list"),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 18.dp),
+            modifier = Modifier.fillMaxSize().nestedScroll(commentsChromeConnection).testTag("article-comments-list"),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (account.loadingSession) {
@@ -3121,6 +3225,8 @@ fun MineScreen(
       onReadingPreferencesChange = vm::setReadingPreferences,
       onAccentChange = vm::setAccent,
       onMotionChange = vm::setMotionEnabled,
+      onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+      onScrollChromeScopeChange = vm::setScrollChromeScope,
       onNoImagesChange = { vm.settings(noImages = it) },
       onGatewaySave = vm::testGateway,
       onClearCache = vm::clearCache,

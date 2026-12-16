@@ -1,5 +1,14 @@
 package cn.heyread.app.ui.screens
 
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.ui.graphics.graphicsLayer
+import cn.heyread.app.ui.components.rememberChromeBarMotion
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import cn.heyread.app.ui.components.rememberScrollChromeConnection
+import cn.heyread.app.ui.components.rememberScrollChromeState
+import cn.heyread.app.ui.components.ScrollChromePage
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -138,55 +147,79 @@ fun DestinationScreen(
       viewModel.closeCaptchaDialog()
     }
   }
-  Column(
-    Modifier.fillMaxSize()
+  val stateKey = "${target.type}:${target.id}:${state.feedType}"
+  val chrome = rememberScrollChromeState(
+    ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom" &&
+      destinationDataMatchesTarget && state.stories.isNotEmpty(),
+    "top", motion, stateKey,
+  )
+  ScrollChromePage(
+    chrome = chrome,
+    modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .pageInputGate(isCurrentPage)
-  ) {
-    PageTopBar(
-      state.data?.title ?: target.name.ifBlank { destinationTitle(target.type) },
-      isRoot = false,
-      onBack = {
-        viewModel.cancelCaptcha(target)
-        onBack()
-      },
-    ) {
-      if (target.type != DestinationType.USER) {
-        TextButton(onClick = onSearch, modifier = Modifier.heightIn(min = 48.dp)) {
-          Text(if (target.type == DestinationType.SECTION) "搜索本分区" else "搜索本话题")
+      .pageInputGate(isCurrentPage),
+    topBar = {
+      PageTopBar(
+        state.data?.title ?: target.name.ifBlank { destinationTitle(target.type) },
+        isRoot = false,
+        onBack = {
+          viewModel.cancelCaptcha(target)
+          onBack()
+        },
+      ) {
+        if (target.type != DestinationType.USER) {
+          TextButton(onClick = onSearch, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (target.type == DestinationType.SECTION) "搜索本分区" else "搜索本话题")
+          }
         }
-      }
-      if (state.captchaRequired) {
-        TextButton(
-          onClick = viewModel::openCaptchaDialog,
-          enabled = !state.captchaVerifying,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("captcha-start-topbar"),
-        ) {
-          Text(if (state.captchaVerifying) "验证中" else "开始验证")
+        if (state.captchaRequired) {
+          TextButton(
+            onClick = viewModel::openCaptchaDialog,
+            enabled = !state.captchaVerifying,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("captcha-start-topbar"),
+          ) {
+            Text(if (state.captchaVerifying) "验证中" else "开始验证")
+          }
         }
+        ContentBlockingQuickAdd(
+          targets = if (quickBlockAllowed) listOf(quickBlockTarget) else emptyList(),
+          ui = ui,
+          isCurrentPage = isCurrentPage,
+          identityKey =
+            "${target.type}:${target.id}:${contentBlockingSessionKey}:${if (destinationDataMatchesTarget) state.data?.profile?.userId.orEmpty() else ""}",
+          preferTarget = true,
+          label = "屏蔽此${quickBlockTarget.kind.label}",
+          disabled = !ui.contentBlockingLoaded || !quickBlockAllowed,
+          onAction = onContentBlockingAction,
+        )
       }
-      ContentBlockingQuickAdd(
-        targets = if (quickBlockAllowed) listOf(quickBlockTarget) else emptyList(),
-        ui = ui,
-        isCurrentPage = isCurrentPage,
-        identityKey =
-          "${target.type}:${target.id}:${contentBlockingSessionKey}:${if (destinationDataMatchesTarget) state.data?.profile?.userId.orEmpty() else ""}",
-        preferTarget = true,
-        label = "屏蔽此${quickBlockTarget.kind.label}",
-        disabled = !ui.contentBlockingLoaded || !quickBlockAllowed,
-        onAction = onContentBlockingAction,
-      )
-    }
+    },
+  ) { topOverlayHeight ->
+    val topBarMotion = key(chrome) { rememberChromeBarMotion(chrome.hideTop, chrome.motionEnabled) }
+    val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
       isRefreshing = state.refreshing,
-      onRefresh = viewModel::refresh,
+      state = pullState,
+      indicator = {
+        PullToRefreshDefaults.Indicator(
+          state = pullState,
+          isRefreshing = state.refreshing,
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+        )
+      },
+      onRefresh = {
+        chrome.show()
+        viewModel.refresh()
+      },
       modifier = Modifier.weight(1f),
     ) {
-      val stateKey = "${target.type}:${target.id}:${state.feedType}"
       // Dispose each tab's regular Lazy and draw layers while preserving its saveable list position.
       key(stateKey) {
         stateHolder.SaveableStateProvider(stateKey) {
         val listState = rememberLazyListState()
+        val chromeConnection = rememberScrollChromeConnection(
+          chrome, listState, isCurrentPage, state.refreshing || state.captchaRequired,
+        )
         cancelSharedCoverOnScroll(
           listState,
           LocalSharedCoverEntryId.current,
@@ -274,8 +307,8 @@ fun DestinationScreen(
         }
         LazyColumn(
           state = listState,
-          modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+          modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("destination-story-list"),
+          contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {
@@ -330,7 +363,14 @@ fun DestinationScreen(
                 modifier =
                   Modifier.fillMaxWidth()
                     .background(MaterialTheme.colorScheme.background)
-                    .testTag("destination-user-tabs"),
+                    .testTag("destination-user-tabs")
+                    .graphicsLayer {
+                      val info = listState.layoutInfo
+                      val header = info.visibleItemsInfo.firstOrNull { it.key == "destination-user-tabs" }
+                      val headerTop = (header?.offset ?: info.viewportStartOffset) - info.viewportStartOffset
+                      val exposedBar = topOverlayHeight.toPx() * (1f - topBarMotion.fraction)
+                      translationY = (exposedBar - headerTop).coerceAtLeast(0f)
+                    },
               ) {
                 Tab(
                   selected = state.feedType == DestinationFeedType.MOMENTS,

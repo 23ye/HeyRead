@@ -1,0 +1,282 @@
+package cn.heyread.app.navigation
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import cn.heyread.app.ui.components.ScrollChromePage
+import cn.heyread.app.ui.components.rememberScrollChromeConnection
+import cn.heyread.app.ui.components.rememberScrollChromeState
+import cn.heyread.app.ui.screens.SettingsCategory
+import cn.heyread.app.ui.screens.SettingsCategoryScreen
+import cn.heyread.app.ui.theme.HeyReadTheme
+import cn.heyread.app.viewmodel.UiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ScrollChromeTest {
+  @get:Rule val compose = createComposeRule()
+
+  private val enabled = mutableStateOf(true)
+  private val scope = mutableStateOf("both")
+  private val route = mutableStateOf("discover")
+  private val refreshing = mutableStateOf(false)
+  private val topClicks = mutableIntStateOf(0)
+  private val rowClicks = mutableIntStateOf(0)
+  private lateinit var connection: NestedScrollConnection
+
+  @Test
+  fun verticalGestureReleasesBothReservationsAndReverseGestureRestoresThem() {
+    setContent(motionEnabled = true)
+    val initial = listBounds()
+    assertBars(top = true, bottom = true)
+    tapTopOverlayRegion()
+    assertClickCounts(top = 1, rows = 0)
+
+    touchBrowse()
+    assertBars(top = false, bottom = false)
+    val expanded = listBounds()
+    assertEquals(initial.top, expanded.top)
+    assertEquals(80f, (expanded.bottom - initial.bottom).value, 1f)
+    tapTopOverlayRegion()
+    assertClickCounts(top = 1, rows = 1)
+
+    touchBrowse(reverse = true)
+    assertBars(top = true, bottom = true)
+    assertEquals(initial, listBounds())
+    tapTopOverlayRegion()
+    assertClickCounts(top = 2, rows = 1)
+  }
+
+  @Test
+  fun onlyConsumedUserDeltasCountAndChangingDirectionDiscardsThePreviousTotal() {
+    setContent(motionEnabled = false)
+    reportDelta(y = -100, source = NestedScrollSource.SideEffect)
+    reportDelta(x = -100, availableY = -100)
+    reportDelta(y = -24)
+    assertBars(top = true, bottom = true)
+    reportDelta(y = 8)
+    reportDelta(y = -24)
+    assertBars(top = true, bottom = true)
+    reportDelta(y = -9)
+    assertBars(top = false, bottom = false)
+    reportDelta(y = 8)
+    assertBars(top = false, bottom = false)
+    reportDelta(y = -2)
+    reportDelta(y = 8)
+    assertBars(top = false, bottom = false)
+    reportDelta(y = 5)
+    assertBars(top = true, bottom = true)
+  }
+
+  @Test
+  fun scopeAndResetKeepTheCorrectBarsAvailable() {
+    scope.value = "top"
+    setContent(motionEnabled = false)
+    val initial = listBounds()
+    touchBrowse()
+    assertBars(top = false, bottom = true)
+    assertEquals(initial.bottom, listBounds().bottom)
+
+    compose.runOnIdle {
+      scope.value = "bottom"
+      route.value = "games"
+    }
+    assertBars(top = true, bottom = true)
+    val bottomOnlyShown = listBounds()
+    touchBrowse()
+    assertBars(top = true, bottom = false)
+    assertEquals(bottomOnlyShown.top, listBounds().top)
+
+    compose.runOnIdle { refreshing.value = true }
+    assertBars(top = true, bottom = true)
+    compose.runOnIdle { refreshing.value = false }
+    touchBrowse()
+    assertBars(top = true, bottom = false)
+
+    compose.runOnIdle { enabled.value = false }
+    assertBars(top = true, bottom = true)
+    touchBrowse()
+    assertBars(top = true, bottom = true)
+    assertEquals(bottomOnlyShown, listBounds())
+  }
+
+  @Test
+  fun settingsToggleRetainsTheSelectedScope() {
+    val ui = mutableStateOf(UiState())
+    compose.setContent {
+      HeyReadTheme("light", motionEnabled = false) {
+        SettingsCategoryScreen(
+          category = SettingsCategory.Appearance,
+          ui = ui.value,
+          gatewayValue = "",
+          advanced = false,
+          onGatewayChange = {},
+          onAdvancedChange = {},
+          onThemeChange = {},
+          onHomeLayoutChange = {},
+          onAccentChange = {},
+          onMotionChange = {},
+          onNoImagesChange = {},
+          onGatewaySave = {},
+          onClearCache = {},
+          onOpenStory = {},
+          onClearHistory = {},
+          onBack = {},
+          onScrollChromeEnabledChange = { ui.value = ui.value.copy(scrollChromeEnabled = it) },
+          onScrollChromeScopeChange = { ui.value = ui.value.copy(scrollChromeScope = it) },
+        )
+      }
+    }
+    val toggle = compose.onNodeWithTag("settings-scroll-chrome")
+    val both = compose.onNodeWithTag("settings-scroll-chrome-both")
+    val bottom = compose.onNodeWithTag("settings-scroll-chrome-bottom")
+    toggle.performScrollTo().assertIsOn()
+    both.performScrollTo().assertIsSelected()
+    bottom.performScrollTo().performClick().assertIsSelected()
+
+    toggle.performScrollTo().performClick().assertIsOff()
+    bottom.performScrollTo().assertIsNotEnabled().assertIsSelected()
+    toggle.performScrollTo().performClick().assertIsOn()
+    bottom.performScrollTo().assertIsSelected()
+  }
+
+  private fun setContent(motionEnabled: Boolean) {
+    compose.setContent {
+      HeyReadTheme("light", motionEnabled = motionEnabled) {
+        val chrome = rememberScrollChromeState(
+          enabled = enabled.value,
+          scope = scope.value,
+          motionEnabled = motionEnabled,
+          sessionKey = route.value,
+        )
+        AdaptiveSplitPane(
+          savedLeftFraction = SPLIT_PANE_DEFAULT_LEFT_FRACTION,
+          paneOpen = false,
+          bottomBarVisible = true,
+          motionEnabled = motionEnabled,
+          onFractionChanged = {},
+          scrollChrome = chrome,
+          mainContent = { modifier, active ->
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = 2)
+            val listConnection =
+              rememberScrollChromeConnection(chrome, listState, active, refreshing.value)
+            SideEffect { connection = listConnection }
+            ScrollChromePage(
+              chrome = chrome,
+              modifier = modifier,
+              initialTopHeight = 56.dp,
+              topBar = {
+                Box(
+                  Modifier.fillMaxWidth().height(56.dp).testTag("test-top-bar")
+                    .clickable { topClicks.intValue++ },
+                )
+              },
+            ) { topOverlayHeight ->
+              LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(listConnection)
+                  .testTag("test-chrome-list"),
+                state = listState,
+                contentPadding = PaddingValues(top = topOverlayHeight),
+              ) {
+                items(100) {
+                  Box(
+                    Modifier.fillMaxWidth().height(56.dp)
+                      .clickable { rowClicks.intValue++ },
+                  )
+                }
+              }
+            }
+          },
+          detailContent = { _, _, _ -> },
+          bottomBar = { modifier -> Box(modifier.fillMaxSize().testTag("test-bottom-bar")) },
+        )
+      }
+    }
+  }
+
+  private fun touchBrowse(reverse: Boolean = false) {
+    compose.onNodeWithTag("test-chrome-list").performTouchInput {
+      val upper = Offset(center.x, center.y - height * 0.16f)
+      val lower = Offset(center.x, center.y + height * 0.16f)
+      if (reverse) swipe(upper, lower, durationMillis = 520)
+      else swipe(lower, upper, durationMillis = 520)
+    }
+  }
+
+  private fun tapTopOverlayRegion() {
+    val y = with(compose.density) { 24.dp.toPx() }
+    compose.onNodeWithTag("test-chrome-list").performTouchInput {
+      click(Offset(center.x, y))
+    }
+  }
+
+  private fun assertClickCounts(top: Int, rows: Int) {
+    compose.runOnIdle {
+      assertEquals(top, topClicks.intValue)
+      assertEquals(rows, rowClicks.intValue)
+    }
+  }
+
+  private fun reportDelta(
+    x: Int = 0,
+    y: Int = 0,
+    availableY: Int = 0,
+    source: NestedScrollSource = NestedScrollSource.UserInput,
+  ) {
+    val density = compose.density
+    compose.runOnIdle {
+      with(density) {
+        assertEquals(
+          Offset.Zero,
+          connection.onPostScroll(
+            consumed = Offset(x.dp.toPx(), y.dp.toPx()),
+            available = Offset(0f, availableY.dp.toPx()),
+            source = source,
+          ),
+        )
+      }
+    }
+  }
+
+  private fun listBounds() = compose.onNodeWithTag("test-chrome-list").getBoundsInRoot()
+
+  private fun assertBars(top: Boolean, bottom: Boolean) {
+    val topBar = compose.onNodeWithTag("test-top-bar", useUnmergedTree = true)
+    val bottomBar = compose.onNodeWithTag("test-bottom-bar", useUnmergedTree = true)
+    if (top) topBar.assertIsDisplayed() else topBar.assertIsNotDisplayed()
+    if (bottom) bottomBar.assertIsDisplayed() else bottomBar.assertIsNotDisplayed()
+  }
+}

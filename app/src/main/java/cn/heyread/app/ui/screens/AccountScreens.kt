@@ -1,5 +1,12 @@
 package cn.heyread.app.ui.screens
 
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import cn.heyread.app.ui.components.rememberScrollChromeConnection
+import cn.heyread.app.ui.components.rememberScrollChromeState
+import cn.heyread.app.ui.components.ScrollChromePage
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -206,6 +213,7 @@ fun AccountLibraryScreen(
   onBack: () -> Unit = {},
   isCurrentPage: Boolean = true,
   selectedStoryIdentity: String? = null,
+  scrollChromeEnabled: Boolean = false,
 ) {
   var lastInitialLoadKey by rememberSaveable { mutableStateOf("") }
   val initialLoadKey = "${state.session?.userId.orEmpty()}:${state.revision}:$history"
@@ -347,21 +355,43 @@ fun AccountLibraryScreen(
           account.loadMoreCloud()
       }
   }
-  Column(
-    Modifier.fillMaxSize()
+  val chrome = rememberScrollChromeState(
+    scrollChromeEnabled && state.session != null && blocking.items.isNotEmpty(),
+    "top", motion, listIdentity,
+  )
+  val chromeConnection = rememberScrollChromeConnection(
+    chrome, listState, isCurrentPage, state.cloudRefreshing,
+  )
+  ScrollChromePage(
+    chrome = chrome,
+    modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .pageInputGate(isCurrentPage)
-  ) {
-    PageTopBar(title, isRoot = isRoot, onBack = onBack)
+      .pageInputGate(isCurrentPage),
+    topBar = {
+      PageTopBar(title, isRoot = isRoot, onBack = onBack)
+    },
+  ) { topOverlayHeight ->
+    val pullState = rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
       isRefreshing = state.cloudRefreshing,
-      onRefresh = account::refreshCloud,
+      state = pullState,
+      indicator = {
+        PullToRefreshDefaults.Indicator(
+          state = pullState,
+          isRefreshing = state.cloudRefreshing,
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
+        )
+      },
+      onRefresh = {
+        chrome.show()
+        account.refreshCloud()
+      },
       modifier = Modifier.weight(1f),
     ) {
       LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(24.dp),
+        modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("account-library-list"),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 24.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {

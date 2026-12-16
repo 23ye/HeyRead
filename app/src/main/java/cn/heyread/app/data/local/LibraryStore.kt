@@ -29,6 +29,9 @@ import javax.inject.Singleton
 
 internal val Context.store by preferencesDataStore("heyread")
 
+internal const val DEFAULT_SCROLL_CHROME_SCOPE = "both"
+internal val SCROLL_CHROME_SCOPES = setOf(DEFAULT_SCROLL_CHROME_SCOPE, "top", "bottom")
+
 internal data class ReadingFontStoreSnapshot(
   val fonts: List<ImportedReadingFont>,
   val preferences: ReadingPreferences,
@@ -41,6 +44,8 @@ data class StartupAppearance(
   val noImages: Boolean,
   val readingPreferences: ReadingPreferences,
   val importedFonts: List<ImportedReadingFont>,
+  val scrollChromeEnabled: Boolean = true,
+  val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
 )
 
 @Singleton
@@ -87,6 +92,8 @@ class LibraryStore internal constructor(
   private val theme = stringPreferencesKey("theme")
   private val themeAccent = stringPreferencesKey("theme_accent")
   private val motionEnabled = booleanPreferencesKey("motion_enabled")
+  private val scrollChromeEnabled = booleanPreferencesKey("scroll_chrome_enabled")
+  private val scrollChromeScope = stringPreferencesKey("scroll_chrome_scope")
   private val noImages = booleanPreferencesKey("no_images")
   private val gateway = stringPreferencesKey("gateway")
   private val homeLayout = stringPreferencesKey("home_layout")
@@ -140,6 +147,10 @@ class LibraryStore internal constructor(
       noImages = snapshot[noImages] ?: false,
       readingPreferences = decodeReadingPreferences(snapshot),
       importedFonts = readImportedFonts(snapshot[importedReadingFontsKey]),
+      scrollChromeEnabled = snapshot[scrollChromeEnabled] ?: true,
+      scrollChromeScope =
+        snapshot[scrollChromeScope]?.takeIf { it in SCROLL_CHROME_SCOPES }
+          ?: DEFAULT_SCROLL_CHROME_SCOPE,
     )
   }
 
@@ -148,6 +159,15 @@ class LibraryStore internal constructor(
   }
 
   suspend fun getMotionEnabled() = preferencesStore.data.first()[motionEnabled] ?: true
+
+  suspend fun setScrollChromeEnabled(value: Boolean) {
+    preferencesStore.edit { it[scrollChromeEnabled] = value }
+  }
+
+  suspend fun setScrollChromeScope(value: String) {
+    require(value in SCROLL_CHROME_SCOPES)
+    preferencesStore.edit { it[scrollChromeScope] = value }
+  }
 
   suspend fun getReadingPreferences(): ReadingPreferences {
     return decodeReadingPreferences(preferencesStore.data.first())

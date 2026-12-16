@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -47,10 +49,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import cn.heyread.app.ui.components.ScrollChromeState
+import cn.heyread.app.ui.components.rememberChromeBarMotion
 import cn.heyread.app.ui.motion.CoverCoordinateTransform
 import cn.heyread.app.ui.motion.LocalCoverCoordinateTransforms
 import cn.heyread.app.ui.motion.MotionFrameRateHint
 import cn.heyread.app.ui.motion.MotionTokens
+import cn.heyread.app.ui.motion.pageInputGate
 
 @Composable
 internal fun AdaptiveSplitPane(
@@ -67,6 +72,7 @@ internal fun AdaptiveSplitPane(
     detailContent:
         @Composable
         (modifier: Modifier, paneVisible: Boolean, isDualPane: Boolean) -> Unit,
+    scrollChrome: ScrollChromeState? = null,
     bottomBar: @Composable (Modifier) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -93,7 +99,13 @@ internal fun AdaptiveSplitPane(
         val widths = splitPaneWidths(availableWidth, dividerWidth, fraction)
         val rootVisible = isDualPane || !paneOpen
         val detailVisible = isDualPane || paneOpen
-        val showBottomBar = bottomBarVisible && (isDualPane || !paneOpen)
+        val barMotion = key(scrollChrome) {
+            rememberChromeBarMotion(
+                hidden = scrollChrome?.hideBottom == true,
+                motionEnabled = scrollChrome?.motionEnabled == true,
+            )
+        }
+        val showBottomBar = bottomBarVisible && (isDualPane || !paneOpen) && barMotion.occupiesSpace
         val animatePhonePane = motionEnabled && !isDualPane
         val phoneTransition =
             if (animatePhonePane) remember { Animatable(if (paneOpen) 1f else 0f) } else null
@@ -189,9 +201,15 @@ internal fun AdaptiveSplitPane(
                         )
                     }
                 }
-                Box(Modifier.fillMaxSize()) { bottomBar(Modifier.fillMaxSize()) }
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { translationY = size.height * barMotion.fraction }
+                        .pageInputGate(showBottomBar && barMotion.acceptsInput),
+                ) {
+                    if (showBottomBar) bottomBar(Modifier.fillMaxSize())
+                }
             },
-            modifier = Modifier.fillMaxSize().testTag("adaptive-pane-layout"),
+            modifier = Modifier.fillMaxSize().clipToBounds().testTag("adaptive-pane-layout"),
         ) { measurables, constraints ->
             val widthPx = constraints.maxWidth
             val heightPx = constraints.maxHeight
@@ -199,7 +217,8 @@ internal fun AdaptiveSplitPane(
             val leftPx = if (isDualPane) widths.left.dp.roundToPx() else widthPx
             val rightPx = if (isDualPane) (widthPx - leftPx - gapPx).coerceAtLeast(0) else widthPx
             val barHeightPx = if (showBottomBar) 80.dp.roundToPx() else 0
-            val rootHeight = (heightPx - if (showBottomBar) barHeightPx else 0).coerceAtLeast(0)
+            val reservedBarHeight = if (showBottomBar && barMotion.acceptsInput) barHeightPx else 0
+            val rootHeight = (heightPx - reservedBarHeight).coerceAtLeast(0)
             val root = measurables[0].measure(Constraints.fixed(leftPx, rootHeight))
             val detail = measurables[1].measure(Constraints.fixed(rightPx, heightPx))
             val divider =

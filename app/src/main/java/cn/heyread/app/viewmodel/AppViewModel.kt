@@ -7,7 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import cn.heyread.app.data.local.DEFAULT_SCROLL_CHROME_SCOPE
 import cn.heyread.app.data.local.LibraryStore
+import cn.heyread.app.data.local.SCROLL_CHROME_SCOPES
 import cn.heyread.app.data.local.PreparedReadingFont
 import cn.heyread.app.data.local.ContentBlockingMutation
 import cn.heyread.app.data.model.*
@@ -27,6 +29,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,6 +70,8 @@ data class UiState(
   val startupAppearanceReady: Boolean = false,
   val startupAppearanceNotice: String? = null,
   val motionEnabled: Boolean = true,
+  val scrollChromeEnabled: Boolean = true,
+  val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
   val homeLayout: HomeLayout = HomeLayout.A,
   val readingPreferences: ReadingPreferences = ReadingPreferences(),
   val importedFonts: List<ImportedReadingFont> = emptyList(),
@@ -128,6 +133,7 @@ class AppViewModel @Inject constructor(
   private var readingPreferencesWriteGeneration = 0L
   private var persistedReadingPreferences = ReadingPreferences()
   private val readingPreferencesWriteMutex = Mutex()
+  private val scrollChromeWriteMutex = Mutex()
   private var fontImportJob: Job? = null
   private var fontImportJobGeneration = 0L
   @Volatile private var fontImportCommitting = false
@@ -267,6 +273,8 @@ class AppViewModel @Inject constructor(
             if (motionWriteGeneration == initialMotionWriteGeneration)
               appearance?.motionEnabled ?: true
             else current.motionEnabled,
+          scrollChromeEnabled = appearance?.scrollChromeEnabled ?: true,
+          scrollChromeScope = appearance?.scrollChromeScope ?: DEFAULT_SCROLL_CHROME_SCOPE,
           noImages =
             if (noImagesWriteGeneration == initialNoImagesWriteGeneration)
               appearance?.noImages ?: false
@@ -707,6 +715,40 @@ class AppViewModel @Inject constructor(
       } catch (_: Exception) {
         if (generation == motionWriteGeneration && _state.value.motionEnabled == value)
           _state.value = _state.value.copy(settingsNotice = "界面动效设置保存失败，请重试。")
+      }
+    }
+  }
+
+  fun setScrollChromeEnabled(value: Boolean) {
+    saveScrollChromeSetting(
+      persist = { store.setScrollChromeEnabled(value) },
+      update = { it.copy(scrollChromeEnabled = value, settingsNotice = null) },
+    )
+  }
+
+  fun setScrollChromeScope(value: String) {
+    if (value !in SCROLL_CHROME_SCOPES) return
+    saveScrollChromeSetting(
+      persist = { store.setScrollChromeScope(value) },
+      update = { it.copy(scrollChromeScope = value, settingsNotice = null) },
+    )
+  }
+
+  private fun saveScrollChromeSetting(
+    persist: suspend () -> Unit,
+    update: (UiState) -> UiState,
+  ) {
+    viewModelScope.launch {
+      scrollChromeWriteMutex.withLock {
+        state.first { it.startupAppearanceReady }
+        try {
+          persist()
+          _state.update(update)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          _state.update { it.copy(settingsNotice = "智能沉浸滚动设置保存失败，请重试。") }
+        }
       }
     }
   }

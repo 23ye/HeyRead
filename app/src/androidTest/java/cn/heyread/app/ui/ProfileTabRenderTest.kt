@@ -124,7 +124,7 @@ class ProfileTabRenderTest {
             DestinationScreen(
               target = target,
               viewModel = viewModel,
-              ui = UiState(noImages = false),
+              ui = UiState(noImages = false, scrollChromeEnabled = false),
               onBack = {},
               onOpenStory = {},
               onOpenSection = {},

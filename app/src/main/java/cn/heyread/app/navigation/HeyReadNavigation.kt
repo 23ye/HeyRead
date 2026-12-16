@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -67,6 +69,9 @@ import cn.heyread.app.ui.components.LocalGlobalReadingFont
 import cn.heyread.app.ui.components.toComposeFontFamily
 import cn.heyread.app.ui.components.LocalPaneContentActive
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
+import cn.heyread.app.ui.components.LocalScrollChrome
+import cn.heyread.app.ui.components.LocalScrollChromeInputSuspended
+import cn.heyread.app.ui.components.rememberScrollChromeState
 import cn.heyread.app.ui.components.PageTopBar
 import cn.heyread.app.ui.motion.LocalSharedCoverCoordinator
 import cn.heyread.app.ui.motion.LocalSharedCoverEntryId
@@ -191,6 +196,15 @@ fun HeyReadNavigation(vm: AppViewModel) {
       remember { androidx.compose.runtime.mutableStateMapOf<String, PageTransitionRecord>() }
     else null
   val activeBackStackEntry by nav.currentBackStackEntryAsState()
+  val rootRoute = activeBackStackEntry?.destination?.route
+  val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+  val scrollChrome =
+    rememberScrollChromeState(
+      enabled = ui.scrollChromeEnabled,
+      scope = ui.scrollChromeScope,
+      motionEnabled = motionEnabled,
+      sessionKey = Triple(activeBackStackEntry?.id, paneResizeEpoch, account.revision),
+    )
   val activeDetailBackStackEntry by detailNav.currentBackStackEntryAsState()
   LaunchedEffect(
     activeDetailBackStackEntry?.id,
@@ -373,6 +387,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
       ) {
         AccountLibraryScreen(
           state = account,
+          scrollChromeEnabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
           account = accountViewModel,
           noImages = ui.noImages,
           homeLayout = ui.homeLayout,
@@ -745,7 +760,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
         val hasBottomBar = activeBackStackEntry?.destination?.route in listOf("discover", "games", "dynamic", "mine")
         SnackbarHost(
           contentBlockingSnackbar,
-          modifier = Modifier.padding(bottom = if (hasBottomBar) 72.dp else 0.dp),
+          modifier = Modifier.padding(bottom = if (hasBottomBar && !scrollChrome.hideBottom) 72.dp else 0.dp),
         )
       },
     ) { padding ->
@@ -753,6 +768,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
         LocalSharedCoverCoordinator provides sharedCoverCoordinator,
         LocalPageTransitionRecords provides (pageTransitionRecords ?: emptyMap()),
         LocalPaneResizeEpoch provides paneResizeEpoch,
+        LocalScrollChrome provides scrollChrome,
+        LocalScrollChromeInputSuspended provides keyboardVisible,
         LocalCustomReadingTypeface provides ui.customFontTypeface,
         LocalGlobalReadingFont provides ui.readingPreferences.font,
         LocalContentBlockingContext provides
@@ -771,12 +788,12 @@ fun HeyReadNavigation(vm: AppViewModel) {
           ),
       ) {
         Box(Modifier.fillMaxSize()) {
-          val rootRoute = nav.currentBackStackEntryAsState().value?.destination?.route
           AdaptiveSplitPane(
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
             savedLeftFraction = leftPaneFraction,
             paneOpen = detailPaneOpen,
             bottomBarVisible = rootRoute in listOf("discover", "games", "dynamic", "mine"),
+            scrollChrome = scrollChrome,
             motionEnabled = motionEnabled,
             onFractionChanged = { leftPaneFraction = it },
             onResizeStarted = {
@@ -937,6 +954,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                       ) {
                         AccountLibraryScreen(
                           state = account,
+                          scrollChromeEnabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
                           account = accountViewModel,
                           noImages = ui.noImages,
                           homeLayout = ui.homeLayout,
@@ -1094,7 +1112,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
                               .pageInputGate(isCurrentPage)
                               .testTag("settings-detail-${categoryTag(category)}")
                           ) {
-                            PageTopBar(category.title, isRoot = false, onBack = onBack)
+                            if (category != SettingsCategory.LocalHistory) {
+                              PageTopBar(category.title, isRoot = false, onBack = onBack)
+                            }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                               val gatewayDraft = settingsGatewayDrafts[category.name] ?: ui.gateway
                               val advanced = settingsAdvancedValues[category.name] ?: false
@@ -1130,6 +1150,8 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                 onHomeLayoutChange = vm::setHomeLayout,
                                 onAccentChange = vm::setAccent,
                                 onMotionChange = vm::setMotionEnabled,
+                                onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+                                onScrollChromeScopeChange = vm::setScrollChromeScope,
                                 onNoImagesChange = { vm.settings(noImages = it) },
                                 onGatewaySave = { vm.testGateway(gatewayDraft) },
                                 onClearCache = vm::clearCache,
@@ -1155,6 +1177,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                 fontPickerPending = pendingFontPickerEntryId == entry.id,
                                 isCurrentPage = isCurrentPage,
                                 scrollState = scrollState,
+                                showTopBar = category == SettingsCategory.LocalHistory,
                               )
                             }
                           }
