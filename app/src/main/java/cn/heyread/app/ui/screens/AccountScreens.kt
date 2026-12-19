@@ -1,5 +1,6 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.components.LocalScrollEdges
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.ui.platform.testTag
@@ -391,7 +392,7 @@ fun AccountLibraryScreen(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("account-library-list"),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 24.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 24.dp, bottom = 24.dp + LocalScrollEdges.current.bottom),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {

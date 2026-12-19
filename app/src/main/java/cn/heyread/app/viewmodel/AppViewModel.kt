@@ -70,6 +70,7 @@ data class UiState(
   val startupAppearanceReady: Boolean = false,
   val startupAppearanceNotice: String? = null,
   val motionEnabled: Boolean = true,
+  val floatingBottomBar: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
   val homeLayout: HomeLayout = HomeLayout.A,
@@ -273,6 +274,7 @@ class AppViewModel @Inject constructor(
             if (motionWriteGeneration == initialMotionWriteGeneration)
               appearance?.motionEnabled ?: true
             else current.motionEnabled,
+          floatingBottomBar = appearance?.floatingBottomBar ?: false,
           scrollChromeEnabled = appearance?.scrollChromeEnabled ?: true,
           scrollChromeScope = appearance?.scrollChromeScope ?: DEFAULT_SCROLL_CHROME_SCOPE,
           noImages =
@@ -719,8 +721,16 @@ class AppViewModel @Inject constructor(
     }
   }
 
+  fun setFloatingBottomBar(value: Boolean) {
+    saveNavigationSetting(
+      failureMessage = "底栏样式保存失败，请重试。",
+      persist = { store.setFloatingBottomBar(value) },
+      update = { it.copy(floatingBottomBar = value, settingsNotice = null) },
+    )
+  }
+
   fun setScrollChromeEnabled(value: Boolean) {
-    saveScrollChromeSetting(
+    saveNavigationSetting(
       persist = { store.setScrollChromeEnabled(value) },
       update = { it.copy(scrollChromeEnabled = value, settingsNotice = null) },
     )
@@ -728,13 +738,14 @@ class AppViewModel @Inject constructor(
 
   fun setScrollChromeScope(value: String) {
     if (value !in SCROLL_CHROME_SCOPES) return
-    saveScrollChromeSetting(
+    saveNavigationSetting(
       persist = { store.setScrollChromeScope(value) },
       update = { it.copy(scrollChromeScope = value, settingsNotice = null) },
     )
   }
 
-  private fun saveScrollChromeSetting(
+  private fun saveNavigationSetting(
+    failureMessage: String = "智能沉浸滚动设置保存失败，请重试。",
     persist: suspend () -> Unit,
     update: (UiState) -> UiState,
   ) {
@@ -747,7 +758,7 @@ class AppViewModel @Inject constructor(
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
-          _state.update { it.copy(settingsNotice = "智能沉浸滚动设置保存失败，请重试。") }
+          _state.update { it.copy(settingsNotice = failureMessage) }
         }
       }
     }

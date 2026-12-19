@@ -1,5 +1,7 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.components.LocalScrollEdges
+import cn.heyread.app.navigation.LocalFloatingBarInset
 import androidx.compose.ui.Alignment
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.*
@@ -295,7 +297,7 @@ fun FeedScreen(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("feed-story-list"),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         item {
@@ -1333,7 +1335,7 @@ fun SearchScreen(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("search-result-list"),
         verticalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight, bottom = LocalScrollEdges.current.bottom),
       ) {
         item {
           Column {
@@ -1564,6 +1566,9 @@ fun SearchScreen(
 }
 
 private val LocalDetailChromeTopPadding = staticCompositionLocalOf { 0.dp }
+
+internal fun detailChromePagingSuspended(state: PagerState): Boolean =
+  state.currentPageOffsetFraction != 0f
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -1972,7 +1977,7 @@ fun DetailScreen(
     sessionKey = key to pagerState.settledPage,
   )
   val detailChromeSuspended =
-    pagerState.isScrollInProgress || showCommentSheet || gameState.captchaRequired || gameState.captchaDialogOpen
+    detailChromePagingSuspended(pagerState) || showCommentSheet || gameState.captchaRequired || gameState.captchaDialogOpen
   val commentsRefreshing = signedInHeybox && key in account.commentRefreshing
   val bodyChromeConnection =
     rememberScrollChromeConnection(detailChrome, detailList, bodyPageActive, detailChromeSuspended)
@@ -2039,7 +2044,7 @@ fun DetailScreen(
           LazyColumn(
             state = detailList,
             modifier = Modifier.fillMaxSize().nestedScroll(bodyChromeConnection).testTag("article-body-list"),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             item(key = "detail-cover-item:$key") {
@@ -2413,7 +2418,7 @@ fun DetailScreen(
           LazyColumn(
             state = commentsList,
             modifier = Modifier.fillMaxSize().nestedScroll(commentsChromeConnection).testTag("article-comments-list"),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (account.loadingSession) {
@@ -3226,6 +3231,7 @@ fun MineScreen(
       onAccentChange = vm::setAccent,
       onMotionChange = vm::setMotionEnabled,
       onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+      onFloatingBottomBarChange = vm::setFloatingBottomBar,
       onScrollChromeScopeChange = vm::setScrollChromeScope,
       onNoImagesChange = { vm.settings(noImages = it) },
       onGatewaySave = vm::testGateway,

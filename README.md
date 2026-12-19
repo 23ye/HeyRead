@@ -2,6 +2,8 @@
 
 **今天，读点游戏故事。**
 
+在「我的 → 外观与阅读体验 → 底栏样式」可选择传统底栏或悬浮底栏。默认使用传统底栏，重启后保留选择。
+
 一款使用 Kotlin 与 Jetpack Compose 构建的 Android 游戏阅读客户端。汇集小黑盒内容与 Steam 游戏公告，提供原生阅读、个性化排版和适配手机／平板的浏览体验。
 
 Android 8.0+ · Jetpack Compose · Material 3 · MIT

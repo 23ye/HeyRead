@@ -1,5 +1,7 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.components.LocalScrollEdges
+import cn.heyread.app.navigation.LocalFloatingBarInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -609,7 +611,7 @@ private fun RecommendedFeedList(
         start = 18.dp,
         end = 18.dp,
         top = topOverlayHeight + 12.dp,
-        bottom = 12.dp,
+        bottom = 12.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom,
       ),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -702,7 +704,7 @@ private fun FollowedFeedList(
         start = 18.dp,
         end = 18.dp,
         top = topOverlayHeight + 12.dp,
-        bottom = 12.dp,
+        bottom = 12.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom,
       ),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

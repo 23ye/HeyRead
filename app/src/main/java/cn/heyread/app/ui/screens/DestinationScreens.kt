@@ -1,5 +1,6 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.components.LocalScrollEdges
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -195,6 +196,7 @@ fun DestinationScreen(
       }
     },
   ) { topOverlayHeight ->
+    val statusClearance = LocalScrollEdges.current.top
     val topBarMotion = key(chrome) { rememberChromeBarMotion(chrome.hideTop, chrome.motionEnabled) }
     val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
@@ -308,7 +310,7 @@ fun DestinationScreen(
         LazyColumn(
           state = listState,
           modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("destination-story-list"),
-          contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp),
+          contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp + LocalScrollEdges.current.bottom),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {
@@ -368,7 +370,7 @@ fun DestinationScreen(
                       val info = listState.layoutInfo
                       val header = info.visibleItemsInfo.firstOrNull { it.key == "destination-user-tabs" }
                       val headerTop = (header?.offset ?: info.viewportStartOffset) - info.viewportStartOffset
-                      val exposedBar = topOverlayHeight.toPx() * (1f - topBarMotion.fraction)
+                      val exposedBar = (topOverlayHeight.toPx() * (1f - topBarMotion.fraction)).coerceAtLeast(if (chrome.managesTop) statusClearance.toPx() else 0f)
                       translationY = (exposedBar - headerTop).coerceAtLeast(0f)
                     },
               ) {

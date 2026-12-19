@@ -17,6 +17,17 @@ class ScrollChromePersistenceTest {
   @get:Rule val recordsRule = RecordsTestRule()
 
   @Test
+  fun floatingStyleSurvivesReopeningAndCanBeReverted() = runBlocking {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    fun reopen() = LibraryStore(context, recordsRule.preferences, recordsRule.records)
+    assertFalse(reopen().getStartupAppearance().floatingBottomBar)
+    reopen().setFloatingBottomBar(true)
+    assertTrue(reopen().getStartupAppearance().floatingBottomBar)
+    reopen().setFloatingBottomBar(false)
+    assertFalse(reopen().getStartupAppearance().floatingBottomBar)
+  }
+
+  @Test
   fun defaultsAndUnknownScopePreserveAnIndependentDisabledPreference() = runBlocking {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val store = LibraryStore(context, recordsRule.preferences, recordsRule.records)

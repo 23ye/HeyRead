@@ -47,8 +47,11 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.padding
 import cn.heyread.app.ui.components.ScrollChromeState
 import cn.heyread.app.ui.components.rememberChromeBarMotion
 import cn.heyread.app.ui.motion.CoverCoordinateTransform
@@ -56,6 +59,11 @@ import cn.heyread.app.ui.motion.LocalCoverCoordinateTransforms
 import cn.heyread.app.ui.motion.MotionFrameRateHint
 import cn.heyread.app.ui.motion.MotionTokens
 import cn.heyread.app.ui.motion.pageInputGate
+
+// Only root lists need trailing space. The detail pane owns its own safe area.
+internal data class PaneEdges(val top: Dp = 0.dp, val bottom: Dp = 0.dp)
+internal val LocalPaneEdges = compositionLocalOf { PaneEdges() }
+internal val LocalFloatingBarInset = compositionLocalOf { 0.dp }
 
 @Composable
 internal fun AdaptiveSplitPane(
@@ -73,6 +81,8 @@ internal fun AdaptiveSplitPane(
         @Composable
         (modifier: Modifier, paneVisible: Boolean, isDualPane: Boolean) -> Unit,
     scrollChrome: ScrollChromeState? = null,
+    floatingBottomBar: Boolean = false,
+    systemEdges: PaneEdges = PaneEdges(),
     bottomBar: @Composable (Modifier) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -106,6 +116,12 @@ internal fun AdaptiveSplitPane(
             )
         }
         val showBottomBar = bottomBarVisible && (isDualPane || !paneOpen) && barMotion.occupiesSpace
+        val barHeight = if (floatingBottomBar) {
+            80.dp + 16.dp * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+        } else 80.dp
+        val floatingInset = if (floatingBottomBar && showBottomBar && barMotion.acceptsInput) barHeight else 0.dp
+        val reservesBar = !floatingBottomBar && showBottomBar && barMotion.acceptsInput
+        val mainEdges = if (reservesBar) systemEdges.copy(bottom = 0.dp) else systemEdges
         val animatePhonePane = motionEnabled && !isDualPane
         val phoneTransition =
             if (animatePhonePane) remember { Animatable(if (paneOpen) 1f else 0f) } else null
@@ -157,7 +173,11 @@ internal fun AdaptiveSplitPane(
         SideEffect { onFractionChanged(fraction) }
         Layout(
             content = {
-                CompositionLocalProvider(LocalCoverCoordinateTransforms provides rootTransforms) {
+                CompositionLocalProvider(
+                    LocalCoverCoordinateTransforms provides rootTransforms,
+                    LocalFloatingBarInset provides floatingInset,
+                    LocalPaneEdges provides mainEdges,
+                ) {
                     Box(
                         Modifier.fillMaxSize()
                             .then(
@@ -172,7 +192,10 @@ internal fun AdaptiveSplitPane(
                         mainContent(Modifier.fillMaxSize(), rootVisible)
                     }
                 }
-                CompositionLocalProvider(LocalCoverCoordinateTransforms provides detailTransforms) {
+                CompositionLocalProvider(
+                    LocalCoverCoordinateTransforms provides detailTransforms,
+                    LocalPaneEdges provides systemEdges,
+                ) {
                     Box(
                         Modifier.fillMaxSize()
                             .then(
@@ -206,7 +229,11 @@ internal fun AdaptiveSplitPane(
                         .graphicsLayer { translationY = size.height * barMotion.fraction }
                         .pageInputGate(showBottomBar && barMotion.acceptsInput),
                 ) {
-                    if (showBottomBar) bottomBar(Modifier.fillMaxSize())
+                    if (showBottomBar) {
+                        Box(Modifier.fillMaxSize().padding(bottom = systemEdges.bottom)) {
+                            bottomBar(Modifier.fillMaxSize())
+                        }
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize().clipToBounds().testTag("adaptive-pane-layout"),
@@ -216,8 +243,8 @@ internal fun AdaptiveSplitPane(
             val gapPx = (if (isDualPane) widths.divider else 0f).dp.roundToPx()
             val leftPx = if (isDualPane) widths.left.dp.roundToPx() else widthPx
             val rightPx = if (isDualPane) (widthPx - leftPx - gapPx).coerceAtLeast(0) else widthPx
-            val barHeightPx = if (showBottomBar) 80.dp.roundToPx() else 0
-            val reservedBarHeight = if (showBottomBar && barMotion.acceptsInput) barHeightPx else 0
+            val barHeightPx = if (showBottomBar) barHeight.roundToPx() + systemEdges.bottom.roundToPx() else 0
+            val reservedBarHeight = if (reservesBar) barHeightPx else 0
             val rootHeight = (heightPx - reservedBarHeight).coerceAtLeast(0)
             val root = measurables[0].measure(Constraints.fixed(leftPx, rootHeight))
             val detail = measurables[1].measure(Constraints.fixed(rightPx, heightPx))

@@ -8,8 +8,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -34,10 +36,44 @@ import cn.heyread.app.viewmodel.UiState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 
 @RunWith(AndroidJUnit4::class)
 class ScrollChromeReadingTest {
   @get:Rule val compose = createComposeRule()
+  private lateinit var fixturePager: PagerState
+  private lateinit var fixtureScope: CoroutineScope
+
+  @Test
+  fun verticalFlingAndZeroDistancePagerScrollKeepChromeHiddenUntilHorizontalPaging() {
+    setContent(scope = "both")
+    compose.onNodeWithTag("reading-body").performTouchInput {
+      swipe(Offset(center.x, height * 0.8f), Offset(center.x, height * 0.2f), durationMillis = 100)
+    }
+    assertChrome(shown = false)
+
+    // A pager scroll mutation can run without moving any page, including after a vertical fling.
+    val release = CompletableDeferred<Unit>()
+    fixtureScope.launch { fixturePager.scroll { release.await() } }
+    try {
+      compose.waitUntil(timeoutMillis = 5_000) { fixturePager.isScrollInProgress }
+      compose.runOnIdle {
+        assertTrue(fixturePager.isScrollInProgress)
+        assertEquals(0f, fixturePager.currentPageOffsetFraction, 0f)
+      }
+      assertChrome(shown = false)
+    } finally {
+      release.complete(Unit)
+    }
+    assertChrome(shown = false)
+    nextPage("reading-body")
+    compose.onNodeWithTag("reading-comments").assertIsDisplayed()
+    assertChrome(shown = true)
+  }
 
   @Test
   fun eachReadingListHidesAndRestoresTheHeaderAndTabsAndHorizontalPagingResetsThem() {
@@ -128,6 +164,8 @@ class ScrollChromeReadingTest {
     compose.setContent {
       HeyReadTheme("light", motionEnabled = false) {
         val pagerState = rememberPagerState(pageCount = { 2 })
+        fixturePager = pagerState
+        fixtureScope = rememberCoroutineScope()
         val bodyState = rememberLazyListState(initialFirstVisibleItemIndex = 2)
         val commentsState = rememberLazyListState(initialFirstVisibleItemIndex = 2)
         val chrome = rememberScrollChromeState(
@@ -144,10 +182,10 @@ class ScrollChromeReadingTest {
           commentLabel = "评论 · 12",
           modifier = Modifier.fillMaxSize(),
           bodyContent = {
-            ReadingList("reading-body", bodyState, chrome, pagerState.settledPage == 0)
+            ReadingList("reading-body", bodyState, chrome, pagerState.settledPage == 0, detailChromePagingSuspended(pagerState))
           },
           commentsContent = {
-            ReadingList("reading-comments", commentsState, chrome, pagerState.settledPage == 1)
+            ReadingList("reading-comments", commentsState, chrome, pagerState.settledPage == 1, detailChromePagingSuspended(pagerState))
           },
           chrome = chrome,
           header = { Text("阅读测试标题", Modifier.testTag("reading-header")) },
@@ -157,8 +195,8 @@ class ScrollChromeReadingTest {
   }
 
   @Composable
-  private fun ReadingList(tag: String, listState: LazyListState, chrome: ScrollChromeState, active: Boolean) {
-    val connection = rememberScrollChromeConnection(chrome, listState, active, refreshing = false)
+  private fun ReadingList(tag: String, listState: LazyListState, chrome: ScrollChromeState, active: Boolean, pagingSuspended: Boolean) {
+    val connection = rememberScrollChromeConnection(chrome, listState, active, refreshing = pagingSuspended)
     LazyColumn(
       modifier = Modifier.fillMaxSize().nestedScroll(connection).testTag(tag),
       state = listState,

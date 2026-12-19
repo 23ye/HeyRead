@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -694,6 +696,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
           entry.id,
           entry.arguments?.getString("origin"),
           isDetail = true,
+          fixedActions = story.source == cn.heyread.app.data.model.Source.HEYBOX,
           route = entry.destination.route,
           currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
           previousRoute = nav.previousBackStackEntry?.destination?.route,
@@ -737,7 +740,12 @@ fun HeyReadNavigation(vm: AppViewModel) {
             publicAttemptedForEntry = publicAttemptedForEntry,
           )
         }
-      else ErrorPage("文章暂不可用", { nav.popBackStack() }, isCurrentPage)
+      else {
+        val edges = LocalPaneEdges.current
+        Box(Modifier.fillMaxSize().padding(top = edges.top, bottom = edges.bottom)) {
+          ErrorPage("文章暂不可用", { nav.popBackStack() }, isCurrentPage)
+        }
+      }
     }
   }
   HeyReadTheme(
@@ -764,6 +772,17 @@ fun HeyReadNavigation(vm: AppViewModel) {
         )
       },
     ) { padding ->
+      // Only gesture navigation can be drawn through. Keep buttons, IME and side cutouts clear.
+      val direction = LocalLayoutDirection.current
+      val safeTop = padding.calculateTopPadding()
+      val safeBottom = padding.calculateBottomPadding()
+      val fixedBottom = if (keyboardVisible || WindowInsets.tappableElement.getBottom(LocalDensity.current) > 0)
+        safeBottom else 0.dp
+      val horizontalAndFixedInsets = PaddingValues(
+        start = padding.calculateStartPadding(direction),
+        end = padding.calculateEndPadding(direction),
+        bottom = fixedBottom,
+      )
       CompositionLocalProvider(
         LocalSharedCoverCoordinator provides sharedCoverCoordinator,
         LocalPageTransitionRecords provides (pageTransitionRecords ?: emptyMap()),
@@ -789,9 +808,13 @@ fun HeyReadNavigation(vm: AppViewModel) {
       ) {
         Box(Modifier.fillMaxSize()) {
           AdaptiveSplitPane(
-            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+            modifier = Modifier.fillMaxSize()
+              .padding(horizontalAndFixedInsets)
+              .consumeWindowInsets(padding),
+            systemEdges = PaneEdges(safeTop, safeBottom - fixedBottom),
             savedLeftFraction = leftPaneFraction,
             paneOpen = detailPaneOpen,
+            floatingBottomBar = ui.floatingBottomBar,
             bottomBarVisible = rootRoute in listOf("discover", "games", "dynamic", "mine"),
             scrollChrome = scrollChrome,
             motionEnabled = motionEnabled,
@@ -1151,6 +1174,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                 onAccentChange = vm::setAccent,
                                 onMotionChange = vm::setMotionEnabled,
                                 onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+                                onFloatingBottomBarChange = vm::setFloatingBottomBar,
                                 onScrollChromeScopeChange = vm::setScrollChromeScope,
                                 onNoImagesChange = { vm.settings(noImages = it) },
                                 onGatewaySave = { vm.testGateway(gatewayDraft) },
@@ -1192,7 +1216,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
             bottomBar = { _ ->
               val route = nav.currentBackStackEntryAsState().value?.destination?.route
               if (route in listOf("discover", "games", "dynamic", "mine")) {
-                HeyReadBottomBar(route.orEmpty(), motionEnabled) { target ->
+                HeyReadBottomBar(route.orEmpty(), motionEnabled, ui.floatingBottomBar) { target ->
                   if (target != route) navigateRootTab(target)
                 }
               }
@@ -1206,7 +1230,12 @@ fun HeyReadNavigation(vm: AppViewModel) {
 }
 
 @Composable
-internal fun HeyReadBottomBar(route: String, motionEnabled: Boolean, onNavigate: (String) -> Unit) {
+internal fun HeyReadBottomBar(
+  route: String,
+  motionEnabled: Boolean,
+  floating: Boolean = false,
+  onNavigate: (String) -> Unit,
+) {
   val tabs =
     listOf(
       Triple("discover", "发现", Icons.Filled.Home),
@@ -1214,6 +1243,56 @@ internal fun HeyReadBottomBar(route: String, motionEnabled: Boolean, onNavigate:
       Triple("dynamic", "动态", Icons.AutoMirrored.Filled.List),
       Triple("mine", "我的", Icons.Filled.Person),
     )
+  if (floating) {
+    BoxWithConstraints(
+      Modifier.fillMaxSize().padding(top = 6.dp, bottom = 10.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      val barWidth = (maxWidth * 0.74f).coerceIn(200.dp, 420.dp).coerceAtMost(maxWidth)
+      Surface(
+        modifier = Modifier.width(barWidth).fillMaxHeight().testTag("heyread-bottom-tabs"),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+      ) {
+        Row(Modifier.fillMaxSize().padding(4.dp).selectableGroup().testTag("floating-bottom-bar")) {
+          tabs.forEach { (name, label, icon) ->
+            val selected = route == name
+            val tint =
+              if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+              else MaterialTheme.colorScheme.onSurfaceVariant
+            Box(
+              Modifier.weight(1f)
+                .fillMaxHeight()
+                .selectable(
+                  selected = selected,
+                  role = Role.Tab,
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = { if (!selected) onNavigate(name) },
+                )
+                .testTag("root-tab-$name"),
+              contentAlignment = Alignment.Center,
+            ) {
+              RootTabCapsule(selected, motionEnabled, name, floating = true)
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(icon, null, Modifier.size(22.dp).testTag("root-tab-icon-$name"), tint = tint)
+                Text(
+                  label,
+                  modifier = Modifier.testTag("root-tab-label-$name"),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = tint,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+    return
+  }
   Surface(
     modifier = Modifier.fillMaxWidth().testTag("heyread-bottom-tabs"),
     color = MaterialTheme.colorScheme.surface,
@@ -1274,6 +1353,7 @@ internal fun SharedMotionPage(
   entryId: String,
   originId: String?,
   isDetail: Boolean = false,
+  fixedActions: Boolean = false,
   route: String? = null,
   currentRoute: String? = null,
   previousRoute: String? = null,
@@ -1283,14 +1363,25 @@ internal fun SharedMotionPage(
   content: @Composable () -> Unit,
 ) {
   val transitionRecord = LocalPageTransitionRecords.current[entryId]
+  val edges = LocalPaneEdges.current
+  val scrollPage = isDetail || route in listOf("discover", "games", "dynamic", "saved", "account-history") ||
+    route?.startsWith("search?") == true || route?.startsWith("destination/") == true
+  val pageEdges = when {
+    scrollPage -> if (fixedActions) edges.copy(bottom = 0.dp) else edges
+    route == "mine" -> PaneEdges(bottom = edges.bottom)
+    else -> PaneEdges()
+  }
+  val fixedTop = if (scrollPage) 0.dp else edges.top
+  val fixedBottom = edges.bottom - pageEdges.bottom
   CompositionLocalProvider(
+    cn.heyread.app.ui.components.LocalScrollEdges provides pageEdges,
     LocalSharedCoverEntryId provides entryId,
     LocalSharedCoverOriginId provides originId,
     LocalSharedCoverIsDetail provides isDetail,
     LocalPaneContentActive provides isCurrentPage,
     content = {
       PageMotionContainer(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(top = fixedTop, bottom = fixedBottom),
         visibility = visibilityScope,
         route = route,
         currentRoute = currentRoute,
@@ -1328,7 +1419,12 @@ private fun beginStoryCoverTransition(
 }
 
 @Composable
-private fun RootTabCapsule(selected: Boolean, motionEnabled: Boolean, route: String) {
+private fun RootTabCapsule(
+  selected: Boolean,
+  motionEnabled: Boolean,
+  route: String,
+  floating: Boolean = false,
+) {
   val color = MaterialTheme.colorScheme.secondaryContainer
   val shape = RoundedCornerShape(50)
   if (!motionEnabled) {
@@ -1352,7 +1448,10 @@ private fun RootTabCapsule(selected: Boolean, motionEnabled: Boolean, route: Str
       animating = true
       val frameRateLease = frameRateController?.acquire()
       try {
-        progress.animateTo(target, tween(MotionTokens.ITEM, easing = MotionTokens.EMPHASIZED))
+        progress.animateTo(
+          target,
+          tween(if (floating) 210 else MotionTokens.ITEM, easing = MotionTokens.EMPHASIZED),
+        )
       } finally {
         frameRateLease?.close()
         animating = false
@@ -1368,8 +1467,8 @@ private fun RootTabCapsule(selected: Boolean, motionEnabled: Boolean, route: Str
             Modifier.graphicsLayer {
               val fraction = progress.value
               alpha = fraction
-              scaleX = fraction
-              scaleY = fraction
+              scaleX = if (floating) 0.18f + 0.82f * fraction else fraction
+              scaleY = if (floating) 1f else fraction
             }
           else Modifier
         )

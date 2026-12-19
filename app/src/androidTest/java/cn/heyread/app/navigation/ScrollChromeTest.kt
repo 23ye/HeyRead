@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import cn.heyread.app.ui.components.LocalScrollEdges
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -155,11 +157,16 @@ class ScrollChromeTest {
           onOpenStory = {},
           onClearHistory = {},
           onBack = {},
+          onFloatingBottomBarChange = { ui.value = ui.value.copy(floatingBottomBar = it) },
           onScrollChromeEnabledChange = { ui.value = ui.value.copy(scrollChromeEnabled = it) },
           onScrollChromeScopeChange = { ui.value = ui.value.copy(scrollChromeScope = it) },
         )
       }
     }
+    val traditional = compose.onNodeWithTag("settings-bar-traditional")
+    traditional.performScrollTo().assertIsSelected()
+    compose.onNodeWithTag("settings-bar-floating").performScrollTo().performClick().assertIsSelected()
+    traditional.performScrollTo().performClick().assertIsSelected()
     val toggle = compose.onNodeWithTag("settings-scroll-chrome")
     val both = compose.onNodeWithTag("settings-scroll-chrome-both")
     val bottom = compose.onNodeWithTag("settings-scroll-chrome-bottom")
@@ -173,7 +180,51 @@ class ScrollChromeTest {
     bottom.performScrollTo().assertIsSelected()
   }
 
-  private fun setContent(motionEnabled: Boolean) {
+  @Test
+  fun floatingTabsNavigateAndHideWithoutResizingTheList() {
+    setContent(motionEnabled = false, floating = true)
+    val initial = listBounds()
+    val bar = compose.onNodeWithTag("heyread-bottom-tabs")
+    val bounds = bar.assertIsDisplayed().getBoundsInRoot()
+    check(bounds.right - bounds.left < initial.right - initial.left && bounds.bottom < initial.bottom)
+    for (name in listOf("games", "dynamic", "mine", "discover")) {
+      val tab = compose.onNodeWithTag("root-tab-$name")
+      val size = tab.getBoundsInRoot()
+      check(size.right - size.left >= 48.dp && size.bottom - size.top >= 48.dp)
+      tab.performClick().assertIsSelected()
+    }
+    touchBrowse()
+    bar.assertIsNotDisplayed()
+    assertEquals(initial, listBounds())
+    touchBrowse(reverse = true)
+    bar.assertIsDisplayed()
+    assertEquals(initial, listBounds())
+  }
+
+  @Test
+  fun gestureEdgesKeepControlsSafeAndLetTheListReachBothWindowEdges() {
+    val edges = PaneEdges(top = 36.dp, bottom = 24.dp)
+    setContent(motionEnabled = false, floating = true, edges = edges)
+    val viewport = compose.onNodeWithTag("adaptive-pane-layout").getBoundsInRoot()
+    val header = compose.onNodeWithTag("test-top-bar").getBoundsInRoot()
+    val bar = compose.onNodeWithTag("heyread-bottom-tabs").getBoundsInRoot()
+    assertEquals(36f, (header.top - viewport.top).value, 1f)
+    assertEquals(34f, (viewport.bottom - bar.bottom).value, 1f)
+    assertEquals(viewport, listBounds())
+    touchBrowse()
+    compose.onNodeWithTag("test-top-bar").assertIsNotDisplayed()
+    compose.onNodeWithTag("heyread-bottom-tabs").assertIsNotDisplayed()
+    assertEquals(viewport, listBounds())
+    touchBrowse(reverse = true)
+    compose.onNodeWithTag("test-top-bar").assertIsDisplayed()
+    compose.onNodeWithTag("heyread-bottom-tabs").assertIsDisplayed()
+  }
+
+  private fun setContent(
+    motionEnabled: Boolean,
+    floating: Boolean = false,
+    edges: PaneEdges = PaneEdges(),
+  ) {
     compose.setContent {
       HeyReadTheme("light", motionEnabled = motionEnabled) {
         val chrome = rememberScrollChromeState(
@@ -186,6 +237,8 @@ class ScrollChromeTest {
           savedLeftFraction = SPLIT_PANE_DEFAULT_LEFT_FRACTION,
           paneOpen = false,
           bottomBarVisible = true,
+          floatingBottomBar = floating,
+          systemEdges = edges,
           motionEnabled = motionEnabled,
           onFractionChanged = {},
           scrollChrome = chrome,
@@ -194,34 +247,39 @@ class ScrollChromeTest {
             val listConnection =
               rememberScrollChromeConnection(chrome, listState, active, refreshing.value)
             SideEffect { connection = listConnection }
-            ScrollChromePage(
-              chrome = chrome,
-              modifier = modifier,
-              initialTopHeight = 56.dp,
-              topBar = {
-                Box(
-                  Modifier.fillMaxWidth().height(56.dp).testTag("test-top-bar")
-                    .clickable { topClicks.intValue++ },
-                )
-              },
-            ) { topOverlayHeight ->
-              LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(listConnection)
-                  .testTag("test-chrome-list"),
-                state = listState,
-                contentPadding = PaddingValues(top = topOverlayHeight),
-              ) {
-                items(100) {
+            CompositionLocalProvider(LocalScrollEdges provides LocalPaneEdges.current) {
+              ScrollChromePage(
+                chrome = chrome,
+                modifier = modifier,
+                initialTopHeight = 56.dp,
+                topBar = {
                   Box(
-                    Modifier.fillMaxWidth().height(56.dp)
-                      .clickable { rowClicks.intValue++ },
+                    Modifier.fillMaxWidth().height(56.dp).testTag("test-top-bar")
+                      .clickable { topClicks.intValue++ },
                   )
+                },
+              ) { topOverlayHeight ->
+                LazyColumn(
+                  modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(listConnection)
+                    .testTag("test-chrome-list"),
+                  state = listState,
+                  contentPadding = PaddingValues(top = topOverlayHeight, bottom = LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
+                ) {
+                  items(100) {
+                    Box(
+                      Modifier.fillMaxWidth().height(56.dp)
+                        .clickable { rowClicks.intValue++ },
+                    )
+                  }
                 }
               }
             }
           },
           detailContent = { _, _, _ -> },
-          bottomBar = { modifier -> Box(modifier.fillMaxSize().testTag("test-bottom-bar")) },
+          bottomBar = { modifier ->
+            if (floating) HeyReadBottomBar(route.value, motionEnabled, true) { route.value = it }
+            else Box(modifier.fillMaxSize().testTag("test-bottom-bar"))
+          },
         )
       }
     }

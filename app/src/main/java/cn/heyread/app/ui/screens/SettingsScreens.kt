@@ -1,5 +1,8 @@
 package cn.heyread.app.ui.screens
 
+import cn.heyread.app.ui.components.LocalScrollEdges
+import cn.heyread.app.navigation.LocalFloatingBarInset
+import cn.heyread.app.ui.components.systemBarFade
 import cn.heyread.app.ui.motion.LocalMotionEnabled
 import cn.heyread.app.ui.components.rememberScrollChromeState
 import cn.heyread.app.ui.components.rememberScrollChromeConnection
@@ -125,6 +128,7 @@ fun MineSettingsContent(
   onClearHistory: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onFloatingBottomBarChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onOpenCategory: ((SettingsCategory) -> Unit)? = null,
@@ -184,6 +188,7 @@ fun MineSettingsContent(
             onAccentChange = onAccentChange,
             onMotionChange = onMotionChange,
             onScrollChromeEnabledChange = onScrollChromeEnabledChange,
+            onFloatingBottomBarChange = onFloatingBottomBarChange,
             onScrollChromeScopeChange = onScrollChromeScopeChange,
             onNoImagesChange = onNoImagesChange,
             onGatewaySave = { onGatewaySave(gatewayDraft) },
@@ -219,9 +224,10 @@ fun SettingsOverviewScreen(
 ) {
   Column(
     Modifier.fillMaxWidth()
+      .systemBarFade(LocalScrollEdges.current, null)
       .testTag("settings-overview")
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 18.dp, vertical = 14.dp),
+      .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 14.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     AccountHeaderCard(account, ui.noImages, onLogin, onLogout, onOpenOwnProfile)
@@ -451,6 +457,7 @@ fun SettingsCategoryScreen(
   onBack: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onFloatingBottomBarChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onImportFont: () -> Unit = {},
@@ -488,7 +495,7 @@ fun SettingsCategoryScreen(
         .testTag("settings-category-${categoryTag(category)}")
         .nestedScroll(chromeConnection)
         .verticalScroll(scrollState)
-        .padding(start = 18.dp, end = 18.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp),
+        .padding(start = 18.dp, end = 18.dp, top = topOverlayHeight + 14.dp, bottom = 14.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       when (category) {
@@ -500,7 +507,8 @@ fun SettingsCategoryScreen(
             onAccentChange,
             onMotionChange,
             onScrollChromeEnabledChange,
-            onScrollChromeScopeChange,
+            onFloatingBottomBarChange,
+          onScrollChromeScopeChange,
             onNoImagesChange,
             onReadingPreferencesChange,
             onImportFont,
@@ -890,6 +898,7 @@ private fun AppearanceSettings(
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onScrollChromeEnabledChange: (Boolean) -> Unit,
+  onFloatingBottomBarChange: (Boolean) -> Unit,
   onScrollChromeScopeChange: (String) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit,
@@ -957,6 +966,18 @@ private fun AppearanceSettings(
     ToggleRow("settings-motion", "界面动效", "页面转场、列表入场和按压反馈", ui.motionEnabled, onMotionChange)
     GroupDivider()
     ToggleRow("settings-no-images", "无图模式", "不加载资讯封面，节省流量", ui.noImages, onNoImagesChange)
+  }
+  SettingsGroup {
+    SectionLabel("底栏样式")
+    Column(Modifier.selectableGroup()) {
+      OptionRow("settings-bar-traditional", "传统底栏", !ui.floatingBottomBar, "与页面同宽，内容显示在底栏上方") {
+        if (ui.floatingBottomBar) onFloatingBottomBarChange(false)
+      }
+      GroupDivider()
+      OptionRow("settings-bar-floating", "悬浮底栏", ui.floatingBottomBar, "胶囊形底栏，内容可从下方滚过") {
+        if (!ui.floatingBottomBar) onFloatingBottomBarChange(true)
+      }
+    }
   }
   SettingsGroup {
     ToggleRow(
