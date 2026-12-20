@@ -160,17 +160,16 @@ internal fun SteamTranslationSection(
       }
     }
 
-    splitReaderParagraphs(visibleBody).forEach { paragraph ->
-      SelectionContainer {
-        RichText(
-            text = paragraph,
-            fontSize = readingPreferences.bodyFontSize,
-            lineHeight = readingPreferences.bodyLineHeight,
-            fontFamily = readingPreferences.font.toComposeFontFamily(),
-            noImages = noImages,
-            modifier = Modifier.padding(bottom = readingPreferences.paragraphBottomSpacing),
-        )
-      }
+    SelectionContainer {
+      RichText(
+          text = visibleBody,
+          paragraphGap = readingPreferences.paragraphSpacingDp.dp,
+          fontSize = readingPreferences.bodyFontSize,
+          lineHeight = readingPreferences.bodyLineHeight,
+          fontFamily = readingPreferences.font.toComposeFontFamily(),
+          noImages = noImages,
+          modifier = Modifier.padding(bottom = readingPreferences.paragraphBottomSpacing),
+      )
     }
   }
   MotionAlertDialog(

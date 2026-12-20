@@ -115,12 +115,13 @@ internal fun AdaptiveSplitPane(
                 motionEnabled = scrollChrome?.motionEnabled == true,
             )
         }
-        val showBottomBar = bottomBarVisible && (isDualPane || !paneOpen) && barMotion.occupiesSpace
+        // Keep the home layout stable even when the phone detail temporarily covers it.
+        val hasBar = bottomBarVisible && barMotion.occupiesSpace
         val barHeight = if (floatingBottomBar) {
             80.dp + 16.dp * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
         } else 80.dp
-        val floatingInset = if (floatingBottomBar && showBottomBar && barMotion.acceptsInput) barHeight else 0.dp
-        val reservesBar = !floatingBottomBar && showBottomBar && barMotion.acceptsInput
+        val floatingInset = if (floatingBottomBar && hasBar && barMotion.acceptsInput) barHeight else 0.dp
+        val reservesBar = !floatingBottomBar && hasBar && barMotion.acceptsInput
         val mainEdges = if (reservesBar) systemEdges.copy(bottom = 0.dp) else systemEdges
         val animatePhonePane = motionEnabled && !isDualPane
         val phoneTransition =
@@ -145,6 +146,12 @@ internal fun AdaptiveSplitPane(
         val transitioning =
             animatePhonePane &&
                 (paneAnimationActive || phoneTransition?.isRunning == true || transitionStarted)
+        val showBottomBar = hasBar && (rootVisible || transitioning)
+        val homeLayer = if (animatePhonePane) {
+            Modifier.graphicsLayer {
+                translationX = -size.width * (phoneTransition?.value ?: 0f) * 0.25f
+            }
+        } else Modifier
         val parentTransforms = LocalCoverCoordinateTransforms.current
         val rootTransforms =
             if (animatePhonePane) {
@@ -179,15 +186,7 @@ internal fun AdaptiveSplitPane(
                     LocalPaneEdges provides mainEdges,
                 ) {
                     Box(
-                        Modifier.fillMaxSize()
-                            .then(
-                                if (animatePhonePane)
-                                    Modifier.graphicsLayer {
-                                        translationX =
-                                            -size.width * (phoneTransition?.value ?: 0f) * 0.25f
-                                    }
-                                else Modifier
-                            )
+                        Modifier.fillMaxSize().then(homeLayer)
                     ) {
                         mainContent(Modifier.fillMaxSize(), rootVisible)
                     }
@@ -226,8 +225,9 @@ internal fun AdaptiveSplitPane(
                 }
                 Box(
                     Modifier.fillMaxSize()
+                        .then(homeLayer)
                         .graphicsLayer { translationY = size.height * barMotion.fraction }
-                        .pageInputGate(showBottomBar && barMotion.acceptsInput),
+                        .pageInputGate(showBottomBar && rootVisible && !transitioning && barMotion.acceptsInput),
                 ) {
                     if (showBottomBar) {
                         Box(Modifier.fillMaxSize().padding(bottom = systemEdges.bottom)) {
@@ -243,7 +243,7 @@ internal fun AdaptiveSplitPane(
             val gapPx = (if (isDualPane) widths.divider else 0f).dp.roundToPx()
             val leftPx = if (isDualPane) widths.left.dp.roundToPx() else widthPx
             val rightPx = if (isDualPane) (widthPx - leftPx - gapPx).coerceAtLeast(0) else widthPx
-            val barHeightPx = if (showBottomBar) barHeight.roundToPx() + systemEdges.bottom.roundToPx() else 0
+            val barHeightPx = if (hasBar) barHeight.roundToPx() + systemEdges.bottom.roundToPx() else 0
             val reservedBarHeight = if (reservesBar) barHeightPx else 0
             val rootHeight = (heightPx - reservedBarHeight).coerceAtLeast(0)
             val root = measurables[0].measure(Constraints.fixed(leftPx, rootHeight))
@@ -267,7 +267,7 @@ internal fun AdaptiveSplitPane(
                     )
                 if (isDualPane)
                     divider.place(leftPx + gapPx / 2 - divider.width / 2, 0, zIndex = 2f)
-                if (showBottomBar) bar.place(0, heightPx - barHeightPx, zIndex = 3f)
+                if (showBottomBar) bar.place(0, heightPx - barHeightPx, zIndex = 0.5f)
             }
         }
     }

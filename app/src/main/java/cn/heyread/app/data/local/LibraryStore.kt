@@ -45,6 +45,7 @@ data class StartupAppearance(
   val readingPreferences: ReadingPreferences,
   val importedFonts: List<ImportedReadingFont>,
   val floatingBottomBar: Boolean = false,
+  val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
 )
@@ -94,6 +95,7 @@ class LibraryStore internal constructor(
   private val themeAccent = stringPreferencesKey("theme_accent")
   private val motionEnabled = booleanPreferencesKey("motion_enabled")
   private val floatingBottomBar = booleanPreferencesKey("floating_bottom_bar")
+  private val floatingArticleActions = booleanPreferencesKey("floating_article_actions")
   private val scrollChromeEnabled = booleanPreferencesKey("scroll_chrome_enabled")
   private val scrollChromeScope = stringPreferencesKey("scroll_chrome_scope")
   private val noImages = booleanPreferencesKey("no_images")
@@ -150,6 +152,7 @@ class LibraryStore internal constructor(
       readingPreferences = decodeReadingPreferences(snapshot),
       importedFonts = readImportedFonts(snapshot[importedReadingFontsKey]),
       floatingBottomBar = snapshot[floatingBottomBar] ?: false,
+      floatingArticleActions = snapshot[floatingArticleActions] ?: false,
       scrollChromeEnabled = snapshot[scrollChromeEnabled] ?: true,
       scrollChromeScope =
         snapshot[scrollChromeScope]?.takeIf { it in SCROLL_CHROME_SCOPES }
@@ -165,6 +168,10 @@ class LibraryStore internal constructor(
 
   suspend fun setFloatingBottomBar(value: Boolean) {
     preferencesStore.edit { it[floatingBottomBar] = value }
+  }
+
+  suspend fun setFloatingArticleActions(value: Boolean) {
+    preferencesStore.edit { it[floatingArticleActions] = value }
   }
 
   suspend fun setScrollChromeEnabled(value: Boolean) {

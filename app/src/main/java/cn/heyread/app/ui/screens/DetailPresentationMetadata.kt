@@ -59,3 +59,24 @@ private class IdentityKey(private val value: Any) {
 
   override fun hashCode(): Int = System.identityHashCode(value)
 }
+
+// A single Text layout lets system selection handles cross paragraph boundaries.
+// Keep every media, quote and interactive block at its own position in the list.
+internal fun groupReaderParagraphs(blocks: List<ArticleBlock>): List<ArticleBlock> = buildList {
+  var index = 0
+  while (index < blocks.size) {
+    val first = blocks[index++]
+    if (first !is ArticleBlock.Paragraph || blocks.getOrNull(index) !is ArticleBlock.Paragraph) {
+      add(first)
+      continue
+    }
+    val text = buildString {
+      append(first.text)
+      while (blocks.getOrNull(index) is ArticleBlock.Paragraph) {
+        append("\n\n")
+        append((blocks[index++] as ArticleBlock.Paragraph).text)
+      }
+    }
+    add(ArticleBlock.Paragraph(text))
+  }
+}

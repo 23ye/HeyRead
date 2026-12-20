@@ -129,6 +129,7 @@ fun MineSettingsContent(
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
   onFloatingBottomBarChange: (Boolean) -> Unit = {},
+  onFloatingArticleActionsChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onOpenCategory: ((SettingsCategory) -> Unit)? = null,
@@ -189,6 +190,7 @@ fun MineSettingsContent(
             onMotionChange = onMotionChange,
             onScrollChromeEnabledChange = onScrollChromeEnabledChange,
             onFloatingBottomBarChange = onFloatingBottomBarChange,
+            onFloatingArticleActionsChange = onFloatingArticleActionsChange,
             onScrollChromeScopeChange = onScrollChromeScopeChange,
             onNoImagesChange = onNoImagesChange,
             onGatewaySave = { onGatewaySave(gatewayDraft) },
@@ -458,6 +460,7 @@ fun SettingsCategoryScreen(
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
   onFloatingBottomBarChange: (Boolean) -> Unit = {},
+  onFloatingArticleActionsChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
   onRetryHistory: () -> Unit = {},
   onImportFont: () -> Unit = {},
@@ -508,6 +511,7 @@ fun SettingsCategoryScreen(
             onMotionChange,
             onScrollChromeEnabledChange,
             onFloatingBottomBarChange,
+            onFloatingArticleActionsChange,
           onScrollChromeScopeChange,
             onNoImagesChange,
             onReadingPreferencesChange,
@@ -899,6 +903,7 @@ private fun AppearanceSettings(
   onMotionChange: (Boolean) -> Unit,
   onScrollChromeEnabledChange: (Boolean) -> Unit,
   onFloatingBottomBarChange: (Boolean) -> Unit,
+  onFloatingArticleActionsChange: (Boolean) -> Unit,
   onScrollChromeScopeChange: (String) -> Unit,
   onNoImagesChange: (Boolean) -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit,
@@ -976,6 +981,18 @@ private fun AppearanceSettings(
       GroupDivider()
       OptionRow("settings-bar-floating", "悬浮底栏", ui.floatingBottomBar, "胶囊形底栏，内容可从下方滚过") {
         if (!ui.floatingBottomBar) onFloatingBottomBarChange(true)
+      }
+    }
+  }
+  SettingsGroup {
+    SectionLabel("正文操作栏样式")
+    Column(Modifier.selectableGroup()) {
+      OptionRow("article-actions-fixed", "传统操作栏", !ui.floatingArticleActions, "固定显示在小黑盒文章底部") {
+        if (ui.floatingArticleActions) onFloatingArticleActionsChange(false)
+      }
+      GroupDivider()
+      OptionRow("article-actions-floating", "悬浮操作栏", ui.floatingArticleActions, "左侧点赞，右侧评论与收藏，跟随底栏沉浸设置") {
+        if (!ui.floatingArticleActions) onFloatingArticleActionsChange(true)
       }
     }
   }

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -50,6 +51,33 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ScrollChromeTest {
   @get:Rule val compose = createComposeRule()
+
+  @Test
+  fun doubleTapRefreshesOnlyTheSelectedFeed() {
+    val floating = mutableStateOf(false)
+    val refreshed = mutableListOf<String>()
+    compose.setContent {
+      HeyReadTheme("light", motionEnabled = false) {
+        Box(Modifier.fillMaxWidth().height(80.dp)) {
+          HeyReadBottomBar(route.value, false, floating.value, { refreshed.add(it) }) { route.value = it }
+        }
+      }
+    }
+    for (style in listOf(false, true)) {
+      compose.runOnIdle { floating.value = style }
+      for (name in listOf("discover", "games", "dynamic", "mine")) {
+        val tab = compose.onNodeWithTag("root-tab-$name")
+        tab.performTouchInput { click() }
+        tab.assertIsSelected()
+        compose.runOnIdle { assertEquals(emptyList<String>(), refreshed) }
+        tab.performTouchInput { doubleClick() }
+        compose.runOnIdle {
+          assertEquals(if (name == "mine") emptyList() else listOf(name), refreshed)
+          refreshed.clear()
+        }
+      }
+    }
+  }
 
   private val enabled = mutableStateOf(true)
   private val scope = mutableStateOf("both")
@@ -157,6 +185,7 @@ class ScrollChromeTest {
           onOpenStory = {},
           onClearHistory = {},
           onBack = {},
+          onFloatingArticleActionsChange = { ui.value = ui.value.copy(floatingArticleActions = it) },
           onFloatingBottomBarChange = { ui.value = ui.value.copy(floatingBottomBar = it) },
           onScrollChromeEnabledChange = { ui.value = ui.value.copy(scrollChromeEnabled = it) },
           onScrollChromeScopeChange = { ui.value = ui.value.copy(scrollChromeScope = it) },
@@ -167,6 +196,11 @@ class ScrollChromeTest {
     traditional.performScrollTo().assertIsSelected()
     compose.onNodeWithTag("settings-bar-floating").performScrollTo().performClick().assertIsSelected()
     traditional.performScrollTo().performClick().assertIsSelected()
+    val fixed = compose.onNodeWithTag("article-actions-fixed")
+    fixed.performScrollTo().assertIsSelected()
+    compose.onNodeWithTag("article-actions-floating").performScrollTo().performClick().assertIsSelected()
+    traditional.performScrollTo().assertIsSelected()
+    fixed.performScrollTo().performClick().assertIsSelected()
     val toggle = compose.onNodeWithTag("settings-scroll-chrome")
     val both = compose.onNodeWithTag("settings-scroll-chrome-both")
     val bottom = compose.onNodeWithTag("settings-scroll-chrome-bottom")

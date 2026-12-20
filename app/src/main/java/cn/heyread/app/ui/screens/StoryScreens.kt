@@ -263,6 +263,14 @@ fun FeedScreen(
           vm.loadMore(feedTab)
       }
   }
+  val refreshFeed: () -> Unit = {
+    if (!feed.refreshing) {
+      scrollChrome?.show()
+      homeLayoutGate = homeLayoutGate.userScrolled()
+      vm.refresh(feedTab)
+    }
+  }
+  cn.heyread.app.navigation.BindRootRefresh(if (games) "games" else "discover", isCurrentPage, refreshFeed)
   ScrollChromePage(
     chrome = scrollChrome,
     modifier = Modifier.fillMaxSize()
@@ -287,11 +295,7 @@ fun FeedScreen(
           modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
         )
       },
-      onRefresh = {
-        scrollChrome?.show()
-        homeLayoutGate = homeLayoutGate.userScrolled()
-        vm.refresh(feedTab)
-      },
+      onRefresh = refreshFeed,
       modifier = Modifier.weight(1f),
     ) {
       LazyColumn(
@@ -1845,7 +1849,8 @@ fun DetailScreen(
     LocalSharedCoverEntryId.current,
     LocalSharedCoverCoordinator.current,
   )
-  val displayBlocks = accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks.orEmpty()
+  val sourceBlocks = accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks.orEmpty()
+  val displayBlocks = remember(sourceBlocks) { groupReaderParagraphs(sourceBlocks) }
   val commentImageOccurrences =
     remember(article?.comments, account.replies, ui.noImages) {
       if (ui.noImages) emptyList()
@@ -1970,9 +1975,11 @@ fun DetailScreen(
           accountViewModel.loadMoreComments(s)
       }
   }
+  val floatingActions = s.source == Source.HEYBOX && ui.floatingArticleActions
+  val actionClearance = if (floatingActions) ArticleActionsClearance else 0.dp
   val detailChrome = rememberScrollChromeState(
-    enabled = ui.scrollChromeEnabled && ui.scrollChromeScope != "bottom",
-    scope = "top",
+    enabled = ui.scrollChromeEnabled && (floatingActions || ui.scrollChromeScope != "bottom"),
+    scope = if (floatingActions) ui.scrollChromeScope else "top",
     motionEnabled = detailMotion,
     sessionKey = key to pagerState.settledPage,
   )
@@ -1984,10 +1991,26 @@ fun DetailScreen(
   val commentsChromeConnection = rememberScrollChromeConnection(
     detailChrome, commentsList, commentsPageActive, detailChromeSuspended || commentsRefreshing,
   )
-  Column(
-    Modifier.fillMaxSize()
+  ArticleActionLayout(
+    modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
-      .pageInputGate(isCurrentPage)
+      .pageInputGate(isCurrentPage),
+    available = s.source == Source.HEYBOX,
+    floating = floatingActions,
+    chrome = detailChrome,
+    editing = showCommentSheet,
+    social = social,
+    signedIn = signedInHeybox,
+    onLike = { if (signedInHeybox) socialViewModel.like(s) else onLogin() },
+    onComment = {
+      if (!signedInHeybox) onLogin()
+      else if (socialViewModel.selectCommentTarget(s, ReplyTarget.MainComment))
+        showCommentSheet = true
+    },
+    onFavorite = {
+      if (!signedInHeybox) onLogin()
+      else socialViewModel.favorite(s) { saved -> accountViewModel.noteCloudFavorite(s, saved) }
+    },
   ) {
     DetailPagerPages(
       state = pagerState,
@@ -2044,7 +2067,7 @@ fun DetailScreen(
           LazyColumn(
             state = detailList,
             modifier = Modifier.fillMaxSize().nestedScroll(bodyChromeConnection).testTag("article-body-list"),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom + actionClearance),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             item(key = "detail-cover-item:$key") {
@@ -2281,7 +2304,7 @@ fun DetailScreen(
               !showInitialSkeleton &&
                 (accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks).orEmpty().isNotEmpty()
             ) {
-              val blocks = accountBlocks?.takeIf { it.isNotEmpty() } ?: s.detailBlocks.orEmpty()
+              val blocks = displayBlocks
               itemsIndexed(
                 blocks,
                 key = { index, block -> "detail-block:$key:$index:${block::class.simpleName}" },
@@ -2333,26 +2356,17 @@ fun DetailScreen(
                     animatedRevealKeys,
                     bodyMotion,
                   ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                      splitReaderParagraphs(s.body).forEach { paragraph ->
-                        ArticleBlockContent(
-                          cn.heyread.app.data.model.ArticleBlock.Paragraph(paragraph),
-                          noImages = ui.noImages,
-                          onOpenImage = {
-                            activeMedia = it
-                            activeMediaGallery = null
-                            activeMediaInitialIndex = 0
-                            activeMediaSource = MediaPreviewSource.BODY
-                          },
-                          gameState = gameState,
-                          onOpenGame = articleGameViewModel::openGameTopic,
-                          onRetryInfos = articleGameViewModel::retryInfos,
-                          onOpenVideo = { activeVideoUrl = it },
-                          onOpenUrl = onOpenUrl,
-                          readingPreferences = ui.readingPreferences,
-                        )
-                      }
-                    }
+                    ArticleBlockContent(
+                      cn.heyread.app.data.model.ArticleBlock.Paragraph(s.body),
+                      noImages = ui.noImages,
+                      onOpenImage = {},
+                      gameState = gameState,
+                      onOpenGame = articleGameViewModel::openGameTopic,
+                      onRetryInfos = articleGameViewModel::retryInfos,
+                      onOpenVideo = { activeVideoUrl = it },
+                      onOpenUrl = onOpenUrl,
+                      readingPreferences = ui.readingPreferences,
+                    )
                   }
                 }
               }
@@ -2418,7 +2432,7 @@ fun DetailScreen(
           LazyColumn(
             state = commentsList,
             modifier = Modifier.fillMaxSize().nestedScroll(commentsChromeConnection).testTag("article-comments-list"),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom + actionClearance),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (account.loadingSession) {
@@ -2545,52 +2559,6 @@ fun DetailScreen(
         }
       },
     )
-    if (s.source == Source.HEYBOX) {
-      HorizontalDivider()
-      Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        TextButton(
-          onClick = { if (signedInHeybox) socialViewModel.like(s) else onLogin() },
-          enabled = !signedInHeybox || (social.liked != null && !social.likeBusy),
-          modifier = Modifier.weight(1f),
-        ) {
-          Text(
-            "${if (social.liked == true) "♥" else "♡"} 喜欢${social.likeCount?.let { " · $it" } ?: ""}"
-          )
-        }
-        TextButton(
-          onClick = {
-            if (!signedInHeybox) onLogin()
-            else if (socialViewModel.selectCommentTarget(s, ReplyTarget.MainComment))
-              showCommentSheet = true
-          },
-          modifier = Modifier.weight(1f),
-        ) {
-          Text("评论${social.commentCount?.let { " · $it" } ?: ""}")
-        }
-        TextButton(
-          onClick = {
-            if (!signedInHeybox) onLogin()
-            else
-              socialViewModel.favorite(s) { saved -> accountViewModel.noteCloudFavorite(s, saved) }
-          },
-          enabled = !signedInHeybox || (social.favorited != null && !social.favoriteBusy),
-          modifier = Modifier.weight(1f),
-        ) {
-          Text("${if (social.favorited == true) "★" else "☆"} 收藏")
-        }
-      }
-      social.error?.let {
-        Text(
-          it,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-      }
-    }
   }
   val currentMediaIdentity = account.session?.userId to account.revision
   val mediaPreviewPageActive =
@@ -2713,6 +2681,7 @@ internal fun ArticleBlockContent(
       SelectionContainer {
         RichText(
           text = block.text,
+          paragraphGap = readingPreferences.paragraphSpacingDp.dp,
           fontSize = readingPreferences.bodyFontSize,
           lineHeight = readingPreferences.bodyLineHeight,
           fontFamily = readingPreferences.font.toComposeFontFamily(),
@@ -3232,6 +3201,7 @@ fun MineScreen(
       onMotionChange = vm::setMotionEnabled,
       onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
       onFloatingBottomBarChange = vm::setFloatingBottomBar,
+      onFloatingArticleActionsChange = vm::setFloatingArticleActions,
       onScrollChromeScopeChange = vm::setScrollChromeScope,
       onNoImagesChange = { vm.settings(noImages = it) },
       onGatewaySave = vm::testGateway,

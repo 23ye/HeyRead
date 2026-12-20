@@ -10,6 +10,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -199,6 +202,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
     else null
   val activeBackStackEntry by nav.currentBackStackEntryAsState()
   val rootRoute = activeBackStackEntry?.destination?.route
+  val refresh = remember { RootRefresh() }
   val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
   val scrollChrome =
     rememberScrollChromeState(
@@ -696,7 +700,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
           entry.id,
           entry.arguments?.getString("origin"),
           isDetail = true,
-          fixedActions = story.source == cn.heyread.app.data.model.Source.HEYBOX,
+          fixedActions = story.source == cn.heyread.app.data.model.Source.HEYBOX && !ui.floatingArticleActions,
           route = entry.destination.route,
           currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
           previousRoute = nav.previousBackStackEntry?.destination?.route,
@@ -787,6 +791,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
         LocalSharedCoverCoordinator provides sharedCoverCoordinator,
         LocalPageTransitionRecords provides (pageTransitionRecords ?: emptyMap()),
         LocalPaneResizeEpoch provides paneResizeEpoch,
+        LocalRootRefresh provides refresh,
         LocalScrollChrome provides scrollChrome,
         LocalScrollChromeInputSuspended provides keyboardVisible,
         LocalCustomReadingTypeface provides ui.customFontTypeface,
@@ -1175,6 +1180,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                 onMotionChange = vm::setMotionEnabled,
                                 onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
                                 onFloatingBottomBarChange = vm::setFloatingBottomBar,
+                                onFloatingArticleActionsChange = vm::setFloatingArticleActions,
                                 onScrollChromeScopeChange = vm::setScrollChromeScope,
                                 onNoImagesChange = { vm.settings(noImages = it) },
                                 onGatewaySave = { vm.testGateway(gatewayDraft) },
@@ -1216,7 +1222,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
             bottomBar = { _ ->
               val route = nav.currentBackStackEntryAsState().value?.destination?.route
               if (route in listOf("discover", "games", "dynamic", "mine")) {
-                HeyReadBottomBar(route.orEmpty(), motionEnabled, ui.floatingBottomBar) { target ->
+                HeyReadBottomBar(route.orEmpty(), motionEnabled, ui.floatingBottomBar, refresh::request) { target ->
                   if (target != route) navigateRootTab(target)
                 }
               }
@@ -1229,11 +1235,51 @@ fun HeyReadNavigation(vm: AppViewModel) {
   }
 }
 
+internal class RootRefresh {
+  var handler: Pair<String, () -> Unit>? = null
+  fun request(route: String) {
+    handler?.takeIf { it.first == route }?.second?.invoke()
+  }
+}
+
+private val LocalRootRefresh = staticCompositionLocalOf<RootRefresh?> { null }
+
+@Composable
+internal fun BindRootRefresh(route: String, active: Boolean, action: () -> Unit) {
+  val refresh = LocalRootRefresh.current ?: return
+  val current by rememberUpdatedState(action)
+  DisposableEffect(refresh, route, active) {
+    val binding = route to { current() }
+    if (active) refresh.handler = binding
+    onDispose { if (refresh.handler === binding) refresh.handler = null }
+  }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.rootTabAction(
+  name: String, active: Boolean, refresh: (String) -> Unit, navigate: (String) -> Unit,
+): Modifier {
+  val source = remember { MutableInteractionSource() }
+  return if (active && name != "mine") {
+    semantics { selected = true }.combinedClickable(
+      interactionSource = source, indication = null, role = Role.Tab,
+      onClick = {}, onDoubleClick = { refresh(name) },
+    )
+  } else {
+    selectable(
+      selected = active, role = Role.Tab, interactionSource = source, indication = null,
+      onClick = { if (!active) navigate(name) },
+    )
+  }
+}
+
 @Composable
 internal fun HeyReadBottomBar(
   route: String,
   motionEnabled: Boolean,
   floating: Boolean = false,
+  onRefresh: (String) -> Unit = {},
   onNavigate: (String) -> Unit,
 ) {
   val tabs =
@@ -1265,13 +1311,7 @@ internal fun HeyReadBottomBar(
             Box(
               Modifier.weight(1f)
                 .fillMaxHeight()
-                .selectable(
-                  selected = selected,
-                  role = Role.Tab,
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = null,
-                  onClick = { if (!selected) onNavigate(name) },
-                )
+                .rootTabAction(name, selected, onRefresh, onNavigate)
                 .testTag("root-tab-$name"),
               contentAlignment = Alignment.Center,
             ) {
@@ -1305,13 +1345,7 @@ internal fun HeyReadBottomBar(
           Box(
             Modifier.weight(1f)
               .fillMaxHeight()
-              .selectable(
-                selected = selected,
-                role = Role.Tab,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { if (!selected) onNavigate(routeName) },
-              )
+              .rootTabAction(routeName, selected, onRefresh, onNavigate)
               .testTag("root-tab-$routeName")
           ) {
             Column(
@@ -1381,7 +1415,7 @@ internal fun SharedMotionPage(
     LocalPaneContentActive provides isCurrentPage,
     content = {
       PageMotionContainer(
-        modifier = Modifier.fillMaxSize().padding(top = fixedTop, bottom = fixedBottom),
+        modifier = Modifier.fillMaxSize(),
         visibility = visibilityScope,
         route = route,
         currentRoute = currentRoute,
@@ -1391,7 +1425,16 @@ internal fun SharedMotionPage(
         isRtl = isRtl,
         transitionRecord = transitionRecord,
       ) {
-        content()
+        // Move the opaque page and its safe area together. Only inset the controls.
+        if (fixedTop > 0.dp || fixedBottom > 0.dp) {
+          Box(
+            Modifier.fillMaxSize()
+              .background(MaterialTheme.colorScheme.background)
+              .padding(top = fixedTop, bottom = fixedBottom)
+          ) { content() }
+        } else {
+          content()
+        }
       }
     },
   )

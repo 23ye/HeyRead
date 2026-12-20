@@ -71,6 +71,7 @@ data class UiState(
   val startupAppearanceNotice: String? = null,
   val motionEnabled: Boolean = true,
   val floatingBottomBar: Boolean = false,
+  val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
   val homeLayout: HomeLayout = HomeLayout.A,
@@ -275,6 +276,7 @@ class AppViewModel @Inject constructor(
               appearance?.motionEnabled ?: true
             else current.motionEnabled,
           floatingBottomBar = appearance?.floatingBottomBar ?: false,
+          floatingArticleActions = appearance?.floatingArticleActions ?: false,
           scrollChromeEnabled = appearance?.scrollChromeEnabled ?: true,
           scrollChromeScope = appearance?.scrollChromeScope ?: DEFAULT_SCROLL_CHROME_SCOPE,
           noImages =
@@ -726,6 +728,14 @@ class AppViewModel @Inject constructor(
       failureMessage = "底栏样式保存失败，请重试。",
       persist = { store.setFloatingBottomBar(value) },
       update = { it.copy(floatingBottomBar = value, settingsNotice = null) },
+    )
+  }
+
+  fun setFloatingArticleActions(value: Boolean) {
+    saveNavigationSetting(
+      failureMessage = "正文操作栏样式保存失败，请重试。",
+      persist = { store.setFloatingArticleActions(value) },
+      update = { it.copy(floatingArticleActions = value, settingsNotice = null) },
     )
   }
 

@@ -46,14 +46,29 @@ fun RichText(
     noImages: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    paragraphGap: androidx.compose.ui.unit.Dp? = null,
 ) {
   val effectiveFontFamily = fontFamily ?: LocalTextStyle.current.fontFamily ?: FontFamily.Default
   val context = LocalContext.current
   val density = LocalDensity.current
+  val gap = with(density) { paragraphGap?.toSp() }
+  val body = remember(text, gap) {
+    buildAnnotatedString {
+      append(text)
+      if (gap != null) {
+        for (i in 1 until text.length) {
+          if (text[i - 1] == '\n' && text[i] == '\n') {
+            addStyle(androidx.compose.ui.text.ParagraphStyle(lineHeight = gap), i, i + 1)
+            addStyle(androidx.compose.ui.text.SpanStyle(fontSize = gap * 0.5f), i, i + 1)
+          }
+        }
+      }
+    }
+  }
   val hasTokens = remember(text) { OfficialEmojiToken.containsMatchIn(text) }
   if (!hasTokens || noImages) {
     Text(
-        text = text,
+        text = body,
         modifier = modifier,
         fontSize = fontSize,
         fontWeight = fontWeight,
@@ -114,11 +129,13 @@ fun RichText(
       cursor = range.last + 1
     }
     append(text.substring(cursor))
+    body.paragraphStyles.forEach { addStyle(it.item, it.start, it.end) }
+    body.spanStyles.forEach { addStyle(it.item, it.start, it.end) }
   }
   Box(modifier) {
     if (parts.isEmpty()) {
       Text(
-          text = text,
+          text = body,
           fontSize = fontSize,
           fontWeight = fontWeight,
           lineHeight = lineHeight,

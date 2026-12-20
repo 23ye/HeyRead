@@ -403,6 +403,19 @@ fun DynamicFeedScreen(
       else state.recommendations.refreshing
     val chromeConnection =
       rememberScrollChromeConnection(scrollChrome, listState, isCurrentPage, refreshing)
+    val refreshDynamic: () -> Unit = {
+      if (!refreshing) {
+        scrollChrome?.show()
+        if (state.mode == DynamicFeedMode.FOLLOWING) {
+          if (!state.sessionRestoring && state.accountUserId != null) {
+            if (state.selectedAuthor == null) viewModel.refreshFollowing()
+            else viewModel.refreshSelectedAuthor()
+            viewModel.refreshFollowedUsers()
+          }
+        } else viewModel.refresh(displayWidth)
+      }
+    }
+    cn.heyread.app.navigation.BindRootRefresh("dynamic", isCurrentPage, refreshDynamic)
     ScrollChromePage(
       chrome = scrollChrome,
       modifier = Modifier.fillMaxSize().pageInputGate(isCurrentPage).testTag("dynamic-feed-screen"),
@@ -487,12 +500,7 @@ fun DynamicFeedScreen(
                     }
                   }
                 },
-                onRefresh = {
-                  scrollChrome?.show()
-                  if (state.selectedAuthor == null) viewModel.refreshFollowing()
-                  else viewModel.refreshSelectedAuthor()
-                  viewModel.refreshFollowedUsers()
-                },
+                onRefresh = refreshDynamic,
                 onRetry = viewModel::retryFollowing,
                 onLoadMore = {
                   updateActiveGate { userScrolled() }
@@ -559,10 +567,7 @@ fun DynamicFeedScreen(
             topOverlayHeight = topOverlayHeight,
             chromeConnection = chromeConnection,
             viewModel = viewModel,
-            onRefresh = {
-              scrollChrome?.show()
-              viewModel.refresh(displayWidth)
-            },
+            onRefresh = refreshDynamic,
             onOpenStory = onOpenStory,
             selectedStoryIdentity = selectedStoryIdentity,
             blocking = recommendationBlocking,

@@ -178,8 +178,28 @@ class TextSelectionPagerGestureTest {
         compose.runOnIdle { assertEquals(listOf("synthetic-child" to true), replyTargets.toList()) }
     }
 
+    @Test
+    fun copyAcrossParagraphsKeepsBreaks() {
+        val blocks = listOf(
+            ArticleBlock.Paragraph("a START one"),
+            ArticleBlock.Paragraph("two END tail"),
+        )
+        val joined = cn.heyread.app.ui.screens.groupReaderParagraphs(blocks).single() as ArticleBlock.Paragraph
+        showPager(initialPage = 0, bodyText = joined.text)
+        dragEndHandleAcrossLine(
+            node = compose.onNodeWithTag("article-paragraph-text"),
+            content = joined.text,
+            startToken = "START",
+            endToken = "END",
+            overshootThenShrink = true,
+        )
+        assertEquals("START one\n\ntwo END", copySelection())
+        compose.onNodeWithTag("article-tab-body").assertIsSelected()
+    }
+
     private fun showPager(
         initialPage: Int,
+        bodyText: String = articleText,
         replyTargets: MutableList<Pair<String, Boolean>> = mutableStateListOf(),
         nestedReplies: List<RemoteComment> = emptyList(),
     ) {
@@ -202,7 +222,7 @@ class TextSelectionPagerGestureTest {
                             item(key = "selection-body-paragraph") {
                                 Column(Modifier.width(180.dp)) {
                                     ArticleBlockContent(
-                                        block = ArticleBlock.Paragraph(articleText),
+                                        block = ArticleBlock.Paragraph(bodyText),
                                         noImages = true,
                                         onOpenImage = {},
                                     )
