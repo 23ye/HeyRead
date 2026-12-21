@@ -58,7 +58,8 @@ internal suspend fun HeyboxLink.Share.resolve(lookup: suspend (String) -> String
   } catch (_: java.io.IOException) {
     HeyboxLink.ShareFailure("无法连接小黑盒，请检查网络后重试。")
   } catch (_: Exception) {
-    if (numericId.matches(token)) HeyboxLink.Post(token) else this
+    // A numeric share token is still opaque when the lookup fails.
+    this
   }
 
 internal fun parseHeyboxLink(raw: String): HeyboxLink? {
@@ -106,7 +107,7 @@ private fun HttpUrl.post(): HeyboxLink? {
   }
   if (isShare) return postLink(queryParameterValues("link_id").singleOrNull(), fromShare = true)
   if (host != "www.xiaoheihe.cn" && host != "xiaoheihe.cn") return null
-  return postLink(articlePath.matchEntire(encodedPath)?.groupValues?.get(1), fromShare = true)
+  return postLink(articlePath.matchEntire(encodedPath)?.groupValues?.get(1))
 }
 
 internal fun externalStory(id: String) = Story(

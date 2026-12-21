@@ -106,12 +106,18 @@ class SharedPostTest {
     assertEquals("列表", StoryDetailResolver.mergeCachedDetail(story.copy(title = "列表"), detail).title)
   }
 
-  @Test fun numericShareResolvesBeforeFallingBackToPost() = runTest {
+  @Test fun numericShareNeverGuessesPostOnFailure() = runTest {
     val id = "318294756102"
     val share = parseHeyboxLink("HTTPS://www.xiaoheihe.cn/bbs/post_share?link_id=$id")
       as HeyboxLink.Share
     assertEquals(HeyboxLink.Post("123"), share.resolve { "123" })
-    assertEquals(HeyboxLink.Post(id), share.resolve { error("unavailable") })
+    assertEquals(share, share.resolve { error("unavailable") })
+    assertEquals(share, share.resolve {
+      cn.heyread.app.data.remote.parseShareId(org.json.JSONObject().put("status", "error"))
+    })
+    for (host in listOf("www.xiaoheihe.cn", "xiaoheihe.cn")) {
+      assertEquals(HeyboxLink.Post(id), parseHeyboxLink("https://$host/app/bbs/link/$id"))
+    }
     assertEquals(HeyboxLink.Post(id), parseHeyboxLink("HEYBOX://link?link_id=$id"))
     val json = """{"protocol_type":"openLink","link":{"linkid":$id}}"""
     assertEquals(HeyboxLink.Post(id), parseHeyboxLink("HEYBOX://" + java.net.URLEncoder.encode(json, "UTF-8")))
