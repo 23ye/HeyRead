@@ -120,6 +120,70 @@ class AccountSocialProtocolTest {
     }
 
     @Test
+    fun accountFullArticlePopulatesCoverImageForExternalStoryWithoutCover() = runBlocking {
+        val repo =
+            AccountRepository(
+                requestExecutor =
+                    AccountRequestExecutor {
+                        if (it.url.encodedPath.endsWith("tree/v2")) {
+                            """{"status":"ok","result":{"link":{"linkid":"post-42","title":"网页帖子","thumb":"https://cdn.example/tree-thumb.jpg","body":{"text":"summary"}},"comment":{"comments":[]}}}"""
+                        } else {
+                            """{"status":"ok","result":{"link":{"title":"网页帖子","content":[{"type":"html","text":"<p>正文</p><p><img src='https://cdn.example/body-photo.jpg'></p>"}]}}}"""
+                        }
+                    }
+            )
+        val external = story.copy(title = "", image = null)
+
+        val article = repo.loadFullArticle(external)
+
+        assertEquals("https://cdn.example/tree-thumb.jpg", article.story.image)
+    }
+
+    @Test
+    fun accountFullArticleFallsBackToContentImageWhenMetadataOmitsCover() = runBlocking {
+        val repo =
+            AccountRepository(
+                requestExecutor =
+                    AccountRequestExecutor {
+                        if (it.url.encodedPath.endsWith("tree/v2")) {
+                            """{"status":"ok","result":{"link":{"linkid":"post-42","title":"网页帖子","body":{"text":"summary"}},"comment":{"comments":[]}}}"""
+                        } else {
+                            """{"status":"ok","result":{"link":{"title":"网页帖子","content":[{"type":"html","text":"<p>正文</p><p><img src='https://cdn.example/body-photo.jpg'></p>"}]}}}"""
+                        }
+                    }
+            )
+        val external = story.copy(title = "", image = null)
+
+        val article = repo.loadFullArticle(external)
+
+        assertEquals("https://cdn.example/body-photo.jpg", article.story.image)
+    }
+
+    @Test
+    fun accountFullArticleFallsBackToTreeLinkMetadataWhenWebViewFails() = runBlocking {
+        val repo =
+            AccountRepository(
+                requestExecutor =
+                    AccountRequestExecutor {
+                        if (it.url.encodedPath.endsWith("tree/v2")) {
+                            """{"status":"ok","result":{"link":{"linkid":"post-42","title":"树节点标题","share_url":"https://www.xiaoheihe.cn/app/bbs/link/42","ip_location":"上海","user":{"userid":77,"username":"作者甲"},"body":{"text":"正文摘要"}},"comment":{"comments":[]}}}"""
+                        } else {
+                            throw java.io.IOException("web view unavailable")
+                        }
+                    }
+            )
+        val external = story.copy(title = "", author = "", authorProfile = null, url = null, image = null)
+
+        val article = repo.loadFullArticle(external)
+
+        assertEquals("树节点标题", article.story.title)
+        assertEquals("作者甲", article.story.author)
+        assertEquals("77", article.story.authorProfile?.userId)
+        assertEquals("上海", article.story.authorProfile?.location)
+        assertEquals("https://www.xiaoheihe.cn/app/bbs/link/42", article.story.url)
+    }
+
+    @Test
     fun explicitUserWritesUseOfficialPathsAndReceivedContextOnly() = runBlocking {
         val requests = mutableListOf<Request>()
         val repo =

@@ -16,6 +16,7 @@ import cn.heyread.app.data.model.*
 import cn.heyread.app.data.model.Channel
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.data.remote.CaptchaCallbackResult
 import cn.heyread.app.data.remote.StoryRepository
 import cn.heyread.app.data.remote.StoryRepositoryCreator
 import javax.inject.Inject
@@ -392,6 +393,11 @@ class AppViewModel @Inject constructor(
   fun refresh(tab: FeedTab = FeedTab.DISCOVER) = feeds.refresh(tab)
 
   fun loadMore(tab: FeedTab = FeedTab.DISCOVER) = feeds.loadMore(tab)
+
+  suspend fun resolveShareId(
+    token: String,
+    verify: suspend (String) -> CaptchaCallbackResult,
+  ): String = repository.resolveShareId(token, verify)
 
   fun opened(s: Story) {
     val key = "${s.source}:${s.id}"

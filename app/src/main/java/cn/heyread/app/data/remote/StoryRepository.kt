@@ -34,6 +34,10 @@ class StoryRepository @AssistedInject constructor(
   private val cursors = mutableMapOf<Int, Long>()
   private val signer = WebRequestSigner()
 
+  // Pass just the validated public post to the next detail load, never comments or credentials.
+  private data class SharedPost(val id: String, val link: JSONObject, val created: Long)
+  private val pendingPost = java.util.concurrent.atomic.AtomicReference<SharedPost?>()
+
   suspend fun load(source: Source, channel: Channel, page: Int = 0, appId: Int = 570): StoryPage =
     withContext(Dispatchers.IO) {
       when (source) {
@@ -200,6 +204,32 @@ class StoryRepository @AssistedInject constructor(
     )
   }
 
+  suspend fun resolveShareId(
+    token: String,
+    verify: suspend (String) -> CaptchaCallbackResult,
+  ): String {
+    val base = gateway().trimEnd('/').ifBlank { "https://api.xiaoheihe.cn" }
+    require(base.startsWith("https://", true))
+    val params = publicLinkParams(token)
+    if (base != "https://api.xiaoheihe.cn") {
+      return parseShareId(JSONObject(signedGet(base, SHARE_PATH, params)))
+    }
+    var post: JSONObject? = null
+    val id = resolveVerifiedShare(params, verify) { request ->
+      val response = JSONObject(signedGet(base, SHARE_PATH, request, shareClient))
+      post = response.optJSONObject("result")?.optJSONObject("link")
+      response
+    }
+    post?.let { pendingPost.set(SharedPost(id, it, System.nanoTime())) }
+    return id
+  }
+
+  private fun takeSharedPost(id: String): JSONObject? {
+    val post = pendingPost.get() ?: return null
+    if (post.id != id || !pendingPost.compareAndSet(post, null)) return null
+    return post.link.takeIf { System.nanoTime() - post.created < TimeUnit.MINUTES.toNanos(1) }
+  }
+
   suspend fun loadDetail(story: Story): Story =
     withContext(Dispatchers.IO) {
       if (story.source != Source.HEYBOX) return@withContext story
@@ -217,22 +247,18 @@ class StoryRepository @AssistedInject constructor(
           "x_app" to "heybox",
           "version" to "999.0.4",
         )
-      val tree =
-        try {
-          JSONObject(signedGet(base, "/bbs/app/link/tree", params))
-        } catch (error: kotlinx.coroutines.CancellationException) {
-          throw error
-        } catch (_: Exception) {
-          null
-        }
-      val treeResult =
-        tree
-          ?.takeIf { response ->
-            response.optString("status").equals("ok", true) ||
-              response.optString("status").equals("success", true)
-          }
-          ?.optJSONObject("result")
-      val treeLink = treeResult?.optJSONObject("link")
+      val shared = if (base == "https://api.xiaoheihe.cn") takeSharedPost(story.id) else null
+      val treeLink = shared ?: try {
+        val response = JSONObject(signedGet(base, SHARE_PATH, publicLinkParams(story.id)))
+        val status = response.optString("status")
+        if (status.equals("ok", true) || status.equals("success", true))
+          response.optJSONObject("result")?.optJSONObject("link")
+        else null
+      } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        null
+      }
       val body = treeLink?.optJSONObject("body")
       val webParams =
         params.toMutableMap().apply {
@@ -255,6 +281,7 @@ class StoryRepository @AssistedInject constructor(
         }
       val profile =
         parseProfile(body?.optJSONObject("user"), body?.optString("ip_location"))
+          ?: parseProfile(treeLink?.optJSONObject("user"), treeLink?.optString("ip_location"))
           ?: parseProfile(webLink?.optJSONObject("poster"), webLink?.optString("ip_location"))
           ?: story.authorProfile
       val sections =
@@ -295,19 +322,21 @@ class StoryRepository @AssistedInject constructor(
           .joinToString("\n\n")
       val metadataStory =
         story.copy(
+          title = detailTitle(story.title, webLink, body, treeLink).ifBlank {
+            treeLink?.let { firstValue(it, "description") }.orEmpty()
+          },
+          image = detailImage(story.image, detailBlocks, webLink, treeLink, body),
           author = profile?.name?.takeIf(String::isNotBlank) ?: story.author,
           authorProfile = profile,
           sections = sections,
           hashtags = hashtags,
-          url = webLink?.optString("share_url")?.takeIf { it.startsWith("https://") } ?: story.url,
+          url = sequenceOf(webLink, treeLink).filterNotNull()
+            .map { firstValue(it, "share_url") }.firstOrNull { it.startsWith("https://", ignoreCase = true) } ?: story.url,
           body = bodyText.ifBlank { story.body },
           detailBlocks = detailBlocks.takeIf { it.isNotEmpty() },
           detailNotice = if (hasReadableBlocks) null else story.detailNotice,
         )
-      val statusOk =
-        tree?.optString("status").let { it.equals("ok", true) || it.equals("success", true) }
-      val link =
-        (if (statusOk) treeLink else null)
+      val link = treeLink
           ?: return@withContext metadataStory.copy(
             detailNotice = if (hasReadableBlocks) null else "暂时无法读取正文资料，已显示公开作者与分区信息。"
           )
@@ -456,7 +485,17 @@ class StoryRepository @AssistedInject constructor(
     return await(request, "网络请求失败")
   }
 
-  private suspend fun signedGet(base: String, path: String, params: Map<String, String>): String {
+  // Challenge responses and verification receipts must stay out of the disk cache.
+  private val shareClient by lazy {
+    client.newBuilder().cache(null).followRedirects(false).retryOnConnectionFailure(false).build()
+  }
+
+  private suspend fun signedGet(
+    base: String,
+    path: String,
+    params: Map<String, String>,
+    transport: OkHttpClient = client,
+  ): String {
     val sig = signer.create(path)
     val builder = (base + path).toHttpUrl().newBuilder()
     params.forEach { (key, value) -> builder.addQueryParameter(key, value) }
@@ -471,12 +510,12 @@ class StoryRepository @AssistedInject constructor(
         .header("Referer", "https://www.xiaoheihe.cn/")
         .header("User-Agent", "HeyRead/1.0 (Android)")
         .build()
-    return await(request, "小黑盒请求失败")
+    return await(request, "小黑盒请求失败", transport)
   }
 
-  private suspend fun await(request: Request, failure: String): String =
+  private suspend fun await(request: Request, failure: String, transport: OkHttpClient = client): String =
     suspendCancellableCoroutine { continuation ->
-      val call = client.newCall(request)
+      val call = transport.newCall(request)
       continuation.invokeOnCancellation { call.cancel() }
       call.enqueue(
         object : okhttp3.Callback {
@@ -500,7 +539,10 @@ class StoryRepository @AssistedInject constructor(
       )
     }
 
-  suspend fun clearCache() = withContext(Dispatchers.IO) { client.cache?.evictAll() }
+  suspend fun clearCache() = withContext(Dispatchers.IO) {
+    pendingPost.set(null)
+    client.cache?.evictAll()
+  }
 
   companion object {
     val demos =

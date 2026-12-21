@@ -61,6 +61,9 @@ import cn.heyread.app.data.model.SearchScope
 import cn.heyread.app.data.model.SearchScopeType
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.articleGameIds
+import cn.heyread.app.data.remote.CaptchaCallbackResult
+import cn.heyread.app.ui.components.CaptchaChallengeDialog
+import kotlinx.coroutines.CompletableDeferred
 import cn.heyread.app.data.remote.DestinationTarget
 import cn.heyread.app.data.remote.DestinationType
 import cn.heyread.app.data.remote.StoryRepository
@@ -111,8 +114,19 @@ private tailrec fun Context.findActivity(): Activity =
       else -> error("导航需要Activity宿主")
     }
 
+private class ShareCaptcha(val appId: String) {
+  val attemptId = System.nanoTime()
+  val result = CompletableDeferred<CaptchaCallbackResult>()
+}
+
 @Composable
 fun HeyReadNavigation(vm: AppViewModel) {
+  val links: LinkViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+  val pendingLink by links.pending.collectAsStateWithLifecycle()
+  var shareRetry by remember(pendingLink) { mutableIntStateOf(0) }
+  var shareError by remember(pendingLink) { mutableStateOf<String?>(null) }
+  var shareCaptcha by remember(pendingLink) { mutableStateOf<ShareCaptcha?>(null) }
+  var resolvingLink by remember(pendingLink) { mutableStateOf(false) }
   val ui by vm.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val activity = remember(context) { context.findActivity() }
@@ -294,6 +308,82 @@ fun HeyReadNavigation(vm: AppViewModel) {
     }
     sharedCoverCoordinator?.bindExpectedTarget(detailNav.currentBackStackEntry?.id)
   }
+  LaunchedEffect(pendingLink, shareRetry, activeDetailBackStackEntry != null) {
+    val request = pendingLink ?: return@LaunchedEffect
+    if (activeDetailBackStackEntry == null) return@LaunchedEffect
+    val parsed = parseHeyboxLink(request.url)
+    resolvingLink = parsed is HeyboxLink.Share || parsed is HeyboxLink.Game
+    val link = if (parsed is HeyboxLink.Share) {
+      parsed.resolve { token ->
+        vm.resolveShareId(token) { appId ->
+          val prompt = ShareCaptcha(appId)
+          shareCaptcha = prompt
+          try {
+            prompt.result.await()
+          } finally {
+            prompt.result.cancel()
+            shareCaptcha = null
+          }
+        }
+      }
+    } else parsed
+    var message = "盒阅暂不支持此链接"
+    val route = when (link) {
+      is HeyboxLink.ShareFailure -> {
+        message = link.reason
+        null
+      }
+      is HeyboxLink.Share -> {
+        message = "小黑盒未返回有效的帖子 ID，请重试或打开分享页。"
+        null
+      }
+      is HeyboxLink.Post -> "detail/HEYBOX/${link.id}?origin=external"
+      is HeyboxLink.Destination -> destinationRoute(link.target)
+      is HeyboxLink.Game -> {
+        val games = EntryPointAccessors.fromActivity(activity, ActivityFactoryEntryPoint::class.java)
+          .articleGameRepository()
+        try {
+          val label = games.resolveTopic(link.appId).label
+          destinationRoute(DestinationTarget(DestinationType.SECTION, label.id, label.name, label.imageUrl))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          message = "暂时无法获取该游戏的分区"
+          null
+        }
+      }
+      is HeyboxLink.Web -> {
+        message = "前往 ${link.url.host} 查看网页？"
+        null
+      }
+      null -> null
+    }
+    resolvingLink = false
+    if (links.pending.value != request) return@LaunchedEffect
+    if (route != null) {
+      sharedCoverCoordinator?.cancel()
+      selectedStoryIdentity = if (link is HeyboxLink.Post) "HEYBOX:${link.id}" else ""
+      detailNav.navigate(route) {
+        if (!request.internal) popUpTo("detail-empty") { inclusive = false }
+      }
+    } else if (parsed is HeyboxLink.Share) {
+      shareError = message
+      return@LaunchedEffect
+    } else {
+      val openWeb = link is HeyboxLink.Web
+      val result = contentBlockingSnackbar.showSnackbar(
+        message = message,
+        actionLabel = if (openWeb) "打开网页" else "用小黑盒打开",
+        duration = SnackbarDuration.Long,
+      )
+      if (result == SnackbarResult.ActionPerformed) {
+        if (link is HeyboxLink.Web) context.openExternalLink(link.url.toString())
+        else context.openExternalLink(request.url, preferOfficial = !openWeb)
+      }
+    }
+    links.consume(request)
+  }
+
   fun navigateRootTab(target: String) {
     sharedCoverCoordinator?.cancel()
     selectedStoryIdentity = ""
@@ -580,7 +670,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
               id = id,
               openedStory = openedStory,
               candidates = candidates,
-            )
+            ) ?: if (source == Source.HEYBOX && entry.arguments?.getString("origin") == "external") {
+              externalStory(id)
+            } else null
           }
         }
       val cachedDetail = ui.details[key]
@@ -708,8 +800,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
           motionEnabled = motionEnabled,
           isRtl = isRtl,
         ) {
+          val presentationStory = detailPresentationStory ?: story
           DetailScreen(
-            detailPresentationStory ?: story,
+            presentationStory,
             ui,
             vm,
             account,
@@ -725,11 +818,15 @@ fun HeyReadNavigation(vm: AppViewModel) {
               val share =
                 Intent(Intent.ACTION_SEND)
                   .setType("text/plain")
-                  .putExtra(Intent.EXTRA_TEXT, "${story.title}\n${story.url ?: ""}")
+                  .putExtra(Intent.EXTRA_TEXT, presentationStory.shareText())
               context.startActivity(Intent.createChooser(share, "分享文章"))
             },
             onOpenUrl = { url ->
-              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+              if (Uri.parse(url).scheme.equals("heybox", ignoreCase = true)) {
+                links.accept(url, internal = true)
+              } else {
+                context.openExternalLink(url)
+              }
             },
             onOpenProfile = { profile -> openUser(nav, profile) },
             onOpenSection = { label ->
@@ -759,6 +856,34 @@ fun HeyReadNavigation(vm: AppViewModel) {
     vm::setThemeNotice,
     globalFontFamily = ui.readingPreferences.font.toComposeFontFamily(ui.customFontTypeface),
   ) {
+    shareError?.let { message ->
+      val request = pendingLink ?: return@let
+      val share = parseHeyboxLink(request.url) as? HeyboxLink.Share ?: return@let
+      AlertDialog(
+        onDismissRequest = { links.consume(request) },
+        title = { Text("未能打开分享的帖子") },
+        text = { Text(message) },
+        confirmButton = {
+          TextButton(onClick = { shareError = null; shareRetry++ }) { Text("重试") }
+        },
+        dismissButton = {
+          TextButton(onClick = {
+            links.consume(request)
+            context.openExternalLink("https://www.xiaoheihe.cn/bbs/post_share?link_id=${share.token}")
+          }) { Text("打开分享页") }
+        },
+      )
+    }
+    shareCaptcha?.let { prompt ->
+      CaptchaChallengeDialog(
+        appId = prompt.appId,
+        attemptId = prompt.attemptId,
+        onCallback = { id, result ->
+          if (id == prompt.attemptId) prompt.result.complete(result)
+        },
+        onDismiss = { prompt.result.complete(CaptchaCallbackResult.Cancelled) },
+      )
+    }
     ContentBlockingFeedbackHost(
       ui = ui,
       hostState = contentBlockingSnackbar,
@@ -1229,6 +1354,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
             },
           )
           sharedCoverCoordinator?.let { SharedCoverOverlayHost(it) }
+          if (resolvingLink) {
+            LinearProgressIndicator(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth())
+          }
         }
       }
     }

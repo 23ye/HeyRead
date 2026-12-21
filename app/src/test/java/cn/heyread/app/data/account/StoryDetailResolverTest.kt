@@ -143,6 +143,23 @@ class StoryDetailResolverTest {
         assertEquals(merged.body, (merged.detailBlocks?.single() as ArticleBlock.Paragraph).text)
     }
 
+    @Test
+    fun mergeCachedDetailAdoptsCachedCoverWhenExternalStoryHasNoneAndKeepsExistingCover() {
+        val external = story("200310358", Source.HEYBOX).copy(title = "", image = null)
+        val cached =
+            story("200310358", Source.HEYBOX).copy(
+                title = "网页打开的文章",
+                image = "https://cdn.example/detail-cover.jpg",
+            )
+
+        val mergedExternal = StoryDetailResolver.mergeCachedDetail(external, cached)
+        assertEquals("https://cdn.example/detail-cover.jpg", mergedExternal.image)
+
+        val feedStory = external.copy(image = "https://cdn.example/list-cover.jpg")
+        val mergedFeed = StoryDetailResolver.mergeCachedDetail(feedStory, cached)
+        assertEquals("https://cdn.example/list-cover.jpg", mergedFeed.image)
+    }
+
     private fun story(id: String, source: Source) =
         Story(
             id = id,

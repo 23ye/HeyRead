@@ -187,6 +187,7 @@ constructor(
 @EntryPoint
 @InstallIn(ActivityComponent::class)
 interface ActivityFactoryEntryPoint {
+  fun articleGameRepository(): ArticleGameRepository
   fun runtimeViewModelFactories(): ActivityRuntimeViewModelFactories
 }
 

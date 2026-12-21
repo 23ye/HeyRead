@@ -83,7 +83,8 @@ fun resolveCaptchaAppId(rawRootAppId: Any?, rawResultAppId: Any?, path: String):
     validCaptchaAppId(rawRootAppId)
         ?: validCaptchaAppId(rawResultAppId)
         ?: if (
-            path == "/bbs/app/profile/events" ||
+            path == SHARE_PATH ||
+                path == "/bbs/app/profile/events" ||
                 path == "/bbs/app/profile/user/link/list/v2" ||
                 path == "/bbs/app/api/general/search/v1"
         )

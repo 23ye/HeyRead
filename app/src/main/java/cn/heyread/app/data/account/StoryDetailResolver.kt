@@ -31,6 +31,8 @@ internal object StoryDetailResolver {
         val authorProfile = cached.authorProfile ?: current.authorProfile
 
         return current.copy(
+            title = current.title.ifBlank { cached.title },
+            image = current.image?.takeIf(String::isNotBlank) ?: cached.image?.takeIf(String::isNotBlank),
             body =
                 if (currentHasDetailBlocks) current.body else cached.body.ifBlank { current.body },
             author =

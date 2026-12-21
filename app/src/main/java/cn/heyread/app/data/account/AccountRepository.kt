@@ -8,6 +8,9 @@ import cn.heyread.app.data.model.Channel
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
 import cn.heyread.app.data.remote.WebRequestSigner
+import cn.heyread.app.data.remote.detailImage
+import cn.heyread.app.data.remote.detailTitle
+import cn.heyread.app.data.remote.firstValue
 import cn.heyread.app.data.rich.OfficialEmojiCatalog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -217,6 +220,7 @@ class AccountRepository(
       withFeedVideo(withPublicVideo(articleContent, link, body, webLink), story.feedVideo)
     val authorProfile =
       parseProfile(body.optJSONObject("user"), body.optString("ip_location"))
+        ?: parseProfile(link.optJSONObject("user"), link.optString("ip_location"))
         ?: parseProfile(webLink.optJSONObject("poster"), webLink.optString("ip_location"))
         ?: story.authorProfile
     val sections =
@@ -232,13 +236,21 @@ class AccountRepository(
     val hasContent = hasReadableContent(resolvedBlocks)
     val finalStory =
       story.copy(
+        title =
+          detailTitle(story.title, webLink, body, link).ifBlank {
+            firstValue(link, "description")
+          },
+        image = detailImage(story.image, resolvedBlocks, webLink, link, body),
         body =
           resolvedBlocks.filterIsInstance<ArticleBlock.Paragraph>().joinToString("\n\n") {
             it.text
           },
         detailNotice = if (hasContent) null else "官方接口当前没有返回可读取的文章正文。",
-        url = webLink.optString("share_url").takeIf { it.startsWith("https://") } ?: story.url,
-        author = authorProfile?.name ?: story.author,
+        url =
+          sequenceOf(webLink, link)
+            .map { firstValue(it, "share_url") }
+            .firstOrNull { it.startsWith("https://", ignoreCase = true) } ?: story.url,
+        author = authorProfile?.name?.takeIf(String::isNotBlank) ?: story.author,
         authorProfile = authorProfile,
         sections = sections,
         hashtags = hashtags,
@@ -1234,8 +1246,10 @@ class AccountRepository(
   internal fun fallbackArticleBlocks(link: JSONObject, body: JSONObject): List<ArticleBlock> {
     val blocks =
       sequenceOf(
-          jsonText(link, "text", "content"),
-          jsonText(body, "text", "content"),
+          link.optJSONArray("content")?.toString() ?: jsonText(link, "content"),
+          link.optJSONArray("text")?.toString() ?: jsonText(link, "text"),
+          body.optJSONArray("content")?.toString() ?: jsonText(body, "content"),
+          body.optJSONArray("text")?.toString() ?: jsonText(body, "text"),
           jsonText(link, "description"),
           jsonText(body, "description"),
         )
@@ -2165,20 +2179,6 @@ class AccountRepository(
       "show_captcha" -> "服务要求额外验证，请稍后再试"
       else -> "暂时无法获取二维码，请稍后重试"
     }
-
-  private fun firstValue(json: JSONObject, vararg keys: String): String =
-    keys
-      .firstNotNullOfOrNull { key ->
-        if (!json.has(key) || json.isNull(key)) null
-        else
-          when (val value = json.opt(key)) {
-            is String ->
-              value.takeIf { it.isNotBlank() && it.lowercase() !in setOf("null", "undefined") }
-            is Number -> value.toString()
-            else -> null
-          }
-      }
-      .orEmpty()
 
   private fun newTransport(jar: OfficialCookieJar): Transport =
     Transport(
