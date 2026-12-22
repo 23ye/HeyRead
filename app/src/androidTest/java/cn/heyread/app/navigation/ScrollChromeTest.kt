@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.heyread.app.ui.components.ScrollChromePage
 import cn.heyread.app.ui.components.rememberScrollChromeConnection
@@ -51,6 +52,56 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ScrollChromeTest {
   @get:Rule val compose = createComposeRule()
+
+  @Test
+  fun railReflowsAtTabletBreakpointAndIgnoresBottomStyle() {
+    val wide = mutableStateOf(true)
+    val rail = mutableStateOf(true)
+    val floating = mutableStateOf(true)
+    val calls = mutableListOf<String>()
+    compose.setContent {
+      HeyReadTheme("light", motionEnabled = false) {
+        AdaptiveSplitPane(
+          modifier = Modifier.width(if (wide.value) 840.dp else 839.dp),
+          savedLeftFraction = 0.4f, paneOpen = false, bottomBarVisible = true,
+          floatingBottomBar = floating.value, motionEnabled = false, onFractionChanged = {},
+          mainContent = { m, _ -> Box(m.testTag("rail-list")) },
+          detailContent = { m, _, dual -> if (dual) Box(m.testTag("rail-detail")) },
+          navigationRail = if (rail.value) {
+            { HeyReadNavigationRail(route.value, false, { calls.add(it) }) { route.value = it } }
+          } else null,
+          bottomBar = { HeyReadBottomBar(route.value, false, floating.value) { route.value = it } },
+        )
+      }
+    }
+    val side = compose.onNodeWithTag("tablet-navigation-rail")
+    val bottom = compose.onNodeWithTag("heyread-bottom-tabs")
+    side.assertIsDisplayed()
+    bottom.assertDoesNotExist()
+    compose.onNodeWithTag("rail-detail").assertIsDisplayed()
+    assertEquals(side.getBoundsInRoot().right, compose.onNodeWithTag("rail-list").getBoundsInRoot().left)
+    compose.runOnIdle { floating.value = false }
+    side.assertIsDisplayed()
+    for (name in listOf("discover", "games", "dynamic", "mine")) {
+      val tab = compose.onNodeWithTag("root-tab-$name")
+      tab.performTouchInput { click() }
+      tab.assertIsSelected().performTouchInput { doubleClick() }
+    }
+    compose.runOnIdle {
+      assertEquals(listOf("discover", "games", "dynamic"), calls)
+      floating.value = true
+      wide.value = false
+    }
+    side.assertDoesNotExist()
+    compose.onNodeWithTag("floating-bottom-bar").assertIsDisplayed()
+    compose.runOnIdle { wide.value = true }
+    side.assertIsDisplayed()
+    compose.onNodeWithTag("root-tab-mine").assertIsSelected()
+    compose.runOnIdle { rail.value = false }
+    side.assertDoesNotExist()
+    bottom.assertIsDisplayed()
+    compose.onNodeWithTag("rail-detail").assertIsDisplayed()
+  }
 
   @Test
   fun doubleTapRefreshesOnlyTheSelectedFeed() {
@@ -168,34 +219,40 @@ class ScrollChromeTest {
     val ui = mutableStateOf(UiState())
     compose.setContent {
       HeyReadTheme("light", motionEnabled = false) {
-        SettingsCategoryScreen(
-          category = SettingsCategory.Appearance,
-          ui = ui.value,
-          gatewayValue = "",
-          advanced = false,
-          onGatewayChange = {},
-          onAdvancedChange = {},
-          onThemeChange = {},
-          onHomeLayoutChange = {},
-          onAccentChange = {},
-          onMotionChange = {},
-          onNoImagesChange = {},
-          onGatewaySave = {},
-          onClearCache = {},
-          onOpenStory = {},
-          onClearHistory = {},
-          onBack = {},
-          onFloatingArticleActionsChange = { ui.value = ui.value.copy(floatingArticleActions = it) },
-          onFloatingBottomBarChange = { ui.value = ui.value.copy(floatingBottomBar = it) },
-          onScrollChromeEnabledChange = { ui.value = ui.value.copy(scrollChromeEnabled = it) },
-          onScrollChromeScopeChange = { ui.value = ui.value.copy(scrollChromeScope = it) },
-        )
+        CompositionLocalProvider(LocalTabletWindow provides true) {
+          SettingsCategoryScreen(
+            category = SettingsCategory.Appearance,
+            ui = ui.value,
+            gatewayValue = "",
+            advanced = false,
+            onGatewayChange = {},
+            onAdvancedChange = {},
+            onThemeChange = {},
+            onHomeLayoutChange = {},
+            onAccentChange = {},
+            onMotionChange = {},
+            onNoImagesChange = {},
+            onGatewaySave = {},
+            onClearCache = {},
+            onOpenStory = {},
+            onClearHistory = {},
+            onBack = {},
+            onFloatingArticleActionsChange = { ui.value = ui.value.copy(floatingArticleActions = it) },
+            onTabletRailChange = { ui.value = ui.value.copy(tabletRail = it) },
+            onFloatingBottomBarChange = { ui.value = ui.value.copy(floatingBottomBar = it) },
+            onScrollChromeEnabledChange = { ui.value = ui.value.copy(scrollChromeEnabled = it) },
+            onScrollChromeScopeChange = { ui.value = ui.value.copy(scrollChromeScope = it) },
+          )
+        }
       }
     }
+    val railSwitch = compose.onNodeWithTag("settings-tablet-rail")
+    railSwitch.performScrollTo().assertIsOff().performClick().assertIsOn()
     val traditional = compose.onNodeWithTag("settings-bar-traditional")
     traditional.performScrollTo().assertIsSelected()
     compose.onNodeWithTag("settings-bar-floating").performScrollTo().performClick().assertIsSelected()
     traditional.performScrollTo().performClick().assertIsSelected()
+    railSwitch.performScrollTo().assertIsOn().performClick().assertIsOff()
     val fixed = compose.onNodeWithTag("article-actions-fixed")
     fixed.performScrollTo().assertIsSelected()
     compose.onNodeWithTag("article-actions-floating").performScrollTo().performClick().assertIsSelected()

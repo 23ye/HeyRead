@@ -123,3 +123,19 @@ internal fun externalStory(id: String) = Story(
 
 internal fun Story.shareText(): String =
   listOfNotNull(title.takeIf(String::isNotBlank), url?.takeIf(String::isNotBlank)).joinToString("\n")
+
+
+internal const val MAX_SHARED_TEXT = 16384
+private val sharedUrl = Regex("""(?i)(?:https|heybox)://[^\s<>"，。！？；、【】《》「」“”]+""")
+
+internal fun firstSharedLink(text: CharSequence?): String? {
+  if (text == null || text.length > MAX_SHARED_TEXT) return null
+  for (match in sharedUrl.findAll(text.toString())) {
+    val candidate = match.value.trimEnd('.', ',', ';', ')', '）', ']', '】', '!', '?', '\'')
+    when (parseHeyboxLink(candidate)) {
+      null, is HeyboxLink.Web -> continue
+      else -> return candidate
+    }
+  }
+  return null
+}

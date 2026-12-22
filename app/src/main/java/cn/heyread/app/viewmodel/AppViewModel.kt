@@ -71,6 +71,7 @@ data class UiState(
   val startupAppearanceReady: Boolean = false,
   val startupAppearanceNotice: String? = null,
   val motionEnabled: Boolean = true,
+  val tabletRail: Boolean = false,
   val floatingBottomBar: Boolean = false,
   val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
@@ -276,6 +277,7 @@ class AppViewModel @Inject constructor(
             if (motionWriteGeneration == initialMotionWriteGeneration)
               appearance?.motionEnabled ?: true
             else current.motionEnabled,
+          tabletRail = appearance?.tabletRail ?: false,
           floatingBottomBar = appearance?.floatingBottomBar ?: false,
           floatingArticleActions = appearance?.floatingArticleActions ?: false,
           scrollChromeEnabled = appearance?.scrollChromeEnabled ?: true,
@@ -727,6 +729,14 @@ class AppViewModel @Inject constructor(
           _state.value = _state.value.copy(settingsNotice = "界面动效设置保存失败，请重试。")
       }
     }
+  }
+
+  fun setTabletRail(value: Boolean) {
+    saveNavigationSetting(
+      failureMessage = "平板侧栏保存失败，请重试。",
+      persist = { store.setTabletRail(value) },
+      update = { it.copy(tabletRail = value, settingsNotice = null) },
+    )
   }
 
   fun setFloatingBottomBar(value: Boolean) {

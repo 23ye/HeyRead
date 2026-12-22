@@ -102,6 +102,7 @@ import kotlinx.coroutines.yield
 
 enum class SettingsCategory(val title: String, val summary: String) {
   Appearance("外观与阅读体验", "主题、卡片布局和阅读偏好"),
+  Links("链接打开设置", "查看域名授权、系统设置和接管测试"),
   Data("数据来源与缓存", "公开来源、连接状态和缓存"),
   ContentBlocking("内容屏蔽", "管理关键词、作者、分区和话题规则"),
   LocalHistory("本机阅读历史", "仅保存在这台设备上的阅读记录"),
@@ -128,6 +129,7 @@ fun MineSettingsContent(
   onClearHistory: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onTabletRailChange: (Boolean) -> Unit = {},
   onFloatingBottomBarChange: (Boolean) -> Unit = {},
   onFloatingArticleActionsChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
@@ -189,6 +191,7 @@ fun MineSettingsContent(
             onAccentChange = onAccentChange,
             onMotionChange = onMotionChange,
             onScrollChromeEnabledChange = onScrollChromeEnabledChange,
+            onTabletRailChange = onTabletRailChange,
             onFloatingBottomBarChange = onFloatingBottomBarChange,
             onFloatingArticleActionsChange = onFloatingArticleActionsChange,
             onScrollChromeScopeChange = onScrollChromeScopeChange,
@@ -261,7 +264,7 @@ fun SettingsOverviewScreen(
           val icon =
             when (category) {
               SettingsCategory.Appearance -> Icons.Filled.Settings
-              SettingsCategory.Data -> Icons.Filled.Settings
+              SettingsCategory.Links, SettingsCategory.Data -> Icons.Filled.Settings
               SettingsCategory.ContentBlocking -> Icons.Filled.Settings
               SettingsCategory.LocalHistory -> Icons.Filled.DateRange
               SettingsCategory.About -> Icons.Filled.Info
@@ -459,6 +462,7 @@ fun SettingsCategoryScreen(
   onBack: () -> Unit,
   onReadingPreferencesChange: (ReadingPreferences) -> Unit = {},
   onScrollChromeEnabledChange: (Boolean) -> Unit = {},
+  onTabletRailChange: (Boolean) -> Unit = {},
   onFloatingBottomBarChange: (Boolean) -> Unit = {},
   onFloatingArticleActionsChange: (Boolean) -> Unit = {},
   onScrollChromeScopeChange: (String) -> Unit = {},
@@ -510,6 +514,7 @@ fun SettingsCategoryScreen(
             onAccentChange,
             onMotionChange,
             onScrollChromeEnabledChange,
+            onTabletRailChange,
             onFloatingBottomBarChange,
             onFloatingArticleActionsChange,
           onScrollChromeScopeChange,
@@ -519,6 +524,7 @@ fun SettingsCategoryScreen(
             { pendingRemovalId = it },
             !ui.fontBusy && !fontPickerPending,
           )
+        SettingsCategory.Links -> LinkOpeningSettings()
         SettingsCategory.Data ->
           DataSettings(
             ui,
@@ -902,6 +908,7 @@ private fun AppearanceSettings(
   onAccentChange: (String) -> Unit,
   onMotionChange: (Boolean) -> Unit,
   onScrollChromeEnabledChange: (Boolean) -> Unit,
+  onTabletRailChange: (Boolean) -> Unit,
   onFloatingBottomBarChange: (Boolean) -> Unit,
   onFloatingArticleActionsChange: (Boolean) -> Unit,
   onScrollChromeScopeChange: (String) -> Unit,
@@ -971,6 +978,16 @@ private fun AppearanceSettings(
     ToggleRow("settings-motion", "界面动效", "页面转场、列表入场和按压反馈", ui.motionEnabled, onMotionChange)
     GroupDivider()
     ToggleRow("settings-no-images", "无图模式", "不加载资讯封面，节省流量", ui.noImages, onNoImagesChange)
+  }
+  if (cn.heyread.app.navigation.LocalTabletWindow.current) {
+    SettingsGroup {
+      SectionLabel("平板导航")
+      ToggleRow(
+        "settings-tablet-rail", "平板固定侧边栏",
+        "双栏时在左侧常驻显示，窄窗口仍用底栏。底栏样式和自动隐藏不影响侧边栏。",
+        ui.tabletRail, onTabletRailChange,
+      )
+    }
   }
   SettingsGroup {
     SectionLabel("底栏样式")
@@ -1336,6 +1353,7 @@ private fun categorySummary(category: SettingsCategory, ui: UiState): String =
   when (category) {
     SettingsCategory.Appearance ->
       "${ui.homeLayout.title} · ${if (ui.noImages) "无图模式开启" else "阅读偏好"}"
+    SettingsCategory.Links -> category.summary
     SettingsCategory.Data -> "当前：${sourceLabel(ui.discoverFeed.source)}"
     SettingsCategory.ContentBlocking ->
       if (ui.contentBlockingLoading) "正在读取规则…"
@@ -1349,6 +1367,7 @@ private fun categorySummary(category: SettingsCategory, ui: UiState): String =
 internal fun categoryTag(category: SettingsCategory): String =
   when (category) {
     SettingsCategory.Appearance -> "appearance"
+    SettingsCategory.Links -> "links"
     SettingsCategory.Data -> "data"
     SettingsCategory.ContentBlocking -> "content-blocking"
     SettingsCategory.LocalHistory -> "local-history"

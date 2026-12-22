@@ -270,6 +270,83 @@ class SocialFlowsTest {
         }
 
     @Test
+    fun reopenUsesConfirmedSocialStateAndRejectsOverlappingStaleRefresh() =
+        runTest(dispatcher) {
+            val repo = AccountRepository(requestExecutor = AccountRequestExecutor { """{"status":"ok"}""" })
+            val vm = SocialActionsViewModel(repo)
+            vm.bindSession("synthetic-user", 1)
+            val key = SocialActionsViewModel.key(story)
+            val initial = article(false, false, 314)
+            var cache = AccountUiState(fullArticles = mapOf(key to initial))
+            vm.syncArticle(story, initial)
+            vm.likeIfNeeded(story) { liked, count -> cache = cache.withArticleSocial(key, liked, count) }
+            vm.saveToFolder(story, "93") { cache = cache.withArticleSocial(key, saved = true) }
+            runCurrent()
+            val saved = cache.fullArticles.getValue(key)
+            vm.syncArticle(story, saved)
+            val state = vm.states.value.getValue(key)
+            assertEquals(true, state.liked)
+            assertEquals(true, state.favorited)
+            assertEquals(315, state.likeCount)
+            assertEquals(saved, initial.mergePendingSocialWrites(initial, saved))
+            assertEquals(initial, initial.mergePendingSocialWrites(saved, saved))
+            vm.like(story) { liked, count -> cache = cache.withArticleSocial(key, liked, count) }
+            vm.favorite(story) { cache = cache.withArticleSocial(key, saved = it) }
+            runCurrent()
+            vm.syncArticle(story, cache.fullArticles[key])
+            assertEquals(initial, cache.fullArticles[key])
+            assertEquals(false, vm.states.value.getValue(key).favorited)
+            assertEquals(false, vm.states.value.getValue(key).liked)
+            assertEquals(314, vm.states.value.getValue(key).likeCount)
+        }
+
+    @Test
+    fun bodyDoubleTapOnlyAddsOneLikeAndNeverReversesIt() =
+        runTest(dispatcher) {
+            val requests = mutableListOf<Request>()
+            val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+                requests += request
+                """{"status":"ok"}"""
+            })
+            val vm = SocialActionsViewModel(repo)
+            vm.likeIfNeeded(story)
+            vm.bindSession("synthetic-user", 1)
+            vm.likeIfNeeded(story)
+            vm.syncArticle(story, article(liked = false, favorited = false, count = 8))
+            vm.likeIfNeeded(story)
+            vm.likeIfNeeded(story)
+            runCurrent()
+            vm.likeIfNeeded(story)
+            runCurrent()
+            assertEquals(1, requests.size)
+            val current = vm.states.value[SocialActionsViewModel.key(story)]
+            assertEquals(true, current?.liked)
+            assertEquals(9, current?.likeCount)
+        }
+
+    @Test
+    fun folderSelectionDoesNotDuplicateOrRemoveExistingFavorite() =
+        runTest(dispatcher) {
+            val requests = mutableListOf<Request>()
+            val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+                requests += request
+                """{"status":"ok"}"""
+            })
+            val vm = SocialActionsViewModel(repo)
+            vm.bindSession("synthetic-user", 1)
+            vm.syncArticle(story, article(liked = false, favorited = false, count = 8))
+            var saved = 0
+            vm.saveToFolder(story, "93") { saved++ }
+            vm.saveToFolder(story, "94") { saved++ }
+            runCurrent()
+            vm.saveToFolder(story, "95") { saved++ }
+            runCurrent()
+            assertEquals(1, saved)
+            assertEquals(1, requests.size)
+            assertEquals(true, vm.states.value[SocialActionsViewModel.key(story)]?.favorited)
+        }
+
+    @Test
     fun simultaneousLikeAndFavoriteMergeWithoutReplacingEachOther() =
         runTest(dispatcher) {
             val requests = mutableListOf<Request>()

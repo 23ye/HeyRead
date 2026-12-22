@@ -44,6 +44,7 @@ data class StartupAppearance(
   val noImages: Boolean,
   val readingPreferences: ReadingPreferences,
   val importedFonts: List<ImportedReadingFont>,
+  val tabletRail: Boolean = false,
   val floatingBottomBar: Boolean = false,
   val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
@@ -94,6 +95,7 @@ class LibraryStore internal constructor(
   private val theme = stringPreferencesKey("theme")
   private val themeAccent = stringPreferencesKey("theme_accent")
   private val motionEnabled = booleanPreferencesKey("motion_enabled")
+  private val tabletRail = booleanPreferencesKey("tablet_rail")
   private val floatingBottomBar = booleanPreferencesKey("floating_bottom_bar")
   private val floatingArticleActions = booleanPreferencesKey("floating_article_actions")
   private val scrollChromeEnabled = booleanPreferencesKey("scroll_chrome_enabled")
@@ -151,6 +153,7 @@ class LibraryStore internal constructor(
       noImages = snapshot[noImages] ?: false,
       readingPreferences = decodeReadingPreferences(snapshot),
       importedFonts = readImportedFonts(snapshot[importedReadingFontsKey]),
+      tabletRail = snapshot[tabletRail] ?: false,
       floatingBottomBar = snapshot[floatingBottomBar] ?: false,
       floatingArticleActions = snapshot[floatingArticleActions] ?: false,
       scrollChromeEnabled = snapshot[scrollChromeEnabled] ?: true,
@@ -165,6 +168,10 @@ class LibraryStore internal constructor(
   }
 
   suspend fun getMotionEnabled() = preferencesStore.data.first()[motionEnabled] ?: true
+
+  suspend fun setTabletRail(value: Boolean) {
+    preferencesStore.edit { it[tabletRail] = value }
+  }
 
   suspend fun setFloatingBottomBar(value: Boolean) {
     preferencesStore.edit { it[floatingBottomBar] = value }

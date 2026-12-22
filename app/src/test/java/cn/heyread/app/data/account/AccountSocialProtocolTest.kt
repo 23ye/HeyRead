@@ -1,5 +1,7 @@
 package cn.heyread.app.data.account
 
+import cn.heyread.app.viewmodel.matchesFavorite
+import cn.heyread.app.viewmodel.canManageFavorite
 import cn.heyread.app.data.model.ArticleBlock
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
@@ -181,6 +183,146 @@ class AccountSocialProtocolTest {
         assertEquals("77", article.story.authorProfile?.userId)
         assertEquals("上海", article.story.authorProfile?.location)
         assertEquals("https://www.xiaoheihe.cn/app/bbs/link/42", article.story.url)
+    }
+
+    @Test
+    fun cyUsesCommentListAndNeverOpensCommentIdsAsPosts() = runBlocking {
+        val calls = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            calls += request
+            """{"status":"ok","result":[{"id":"900","linkid":"42","link_title":"Road","link_user":"Reader"},
+               {"link":{"linkid":"43","title":"Second"}},{"comment_id":"24","id":"24","title":"Comment"},
+               {"linkid":"42","link_title":"Duplicate"}]}"""
+        })
+        repo.restoreSession("user_pkey=synthetic", "123")
+        val page = repo.favoritePage(CY_SCOPE, 30)
+        val req = calls.single()
+        assertEquals("/bbs/app/profile/bbs/comment/list", req.url.encodedPath)
+        assertEquals("GET", req.method)
+        assertEquals("123", req.url.queryParameter("userid"))
+        assertEquals("1", req.url.queryParameter("only_cy"))
+        assertEquals("0", req.url.queryParameter("filter_type"))
+        assertEquals("30", req.url.queryParameter("limit"))
+        assertEquals("30", req.url.queryParameter("offset"))
+        assertEquals(null, req.url.queryParameter("folder_id"))
+        assertEquals(listOf("42", "43"), page.stories.map { it.id })
+        assertEquals("Road", page.stories.first().title)
+        assertEquals(4, page.rawCount)
+        assertFalse(page.hasMore)
+    }
+
+    @Test
+    fun cyPreservesDistinctCommentsAndTheirTargets() = runBlocking {
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor {
+            """{"status":"ok","result":[{"linkid":"42","comment_id":"71","link_title":"Title","parent_comment":{"text":"Quoted","user":{"username":"Reader"}}},
+                {"linkid":"42","comment_id":"72","link_title":"Title","text":"第二条"},
+                {"linkid":"42","comment_id":"72","link_title":"Title","text":"第二条"}]}"""
+        })
+        val page = repo.favoritePage(CY_SCOPE, 0)
+        assertEquals(listOf("71", "72"), page.stories.map { it.cyRecord?.commentId })
+        assertEquals(listOf(true, false), page.stories.map { it.cyRecord?.reply })
+        assertEquals(listOf("42", "42"), page.stories.map { it.id })
+        assertTrue(page.stories.last().matchesFavorite("第二条"))
+        assertTrue(page.stories.first().matchesFavorite("quoted"))
+        assertEquals(3, page.rawCount)
+    }
+
+    @Test
+    fun cyAdvancesByRawRowsEvenWhenSeveralCommentsReferToOnePost() = runBlocking {
+        val rows = List(30) { """{"linkid":"12","link_title":"Guide"}""" }.joinToString(",")
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor {
+            """{"status":"ok","result":[$rows]}"""
+        })
+        val page = repo.favoritePage(CY_SCOPE, 0)
+        assertEquals(30, page.rawCount)
+        assertEquals(1, page.stories.size)
+        assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun folderPageUsesRawOffsetAndSkipsDeletedRows() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/bbs/app/profile/fav/folders" ->
+                    """{"status":"ok","result":{"folders":[{"id":7,"name":"攻略"},{"id":0,"name":"无效"}]}}"""
+                else ->
+                    """{"status":"ok","result":{"links":[{"link":{"linkid":"42","title":"Tactics","description":"路线","user":{"username":"Reader"}}},{"is_deleted":1,"link":{"linkid":"43","title":"Deleted"}}],"has_next":1}}"""
+            }
+        })
+        assertEquals(listOf(CloudFolder("7", "攻略")), repo.selectableFolders())
+        val page = repo.favoritePage("7", 0)
+        assertTrue(page.hasMore)
+        assertEquals(2, page.rawCount)
+        val row = page.stories.single()
+        assertEquals("42", row.id)
+        assertTrue(row.canManageFavorite())
+        assertTrue(row.matchesFavorite("TACTICS"))
+        assertTrue(row.matchesFavorite("路线"))
+        assertTrue(row.matchesFavorite("reader"))
+        assertFalse(row.matchesFavorite("none"))
+        repo.favoritePage("7", page.rawCount)
+        assertEquals("2", requests.last().url.queryParameter("offset"))
+        assertEquals("7", requests.last().url.queryParameter("folder_id"))
+        repo.favoritePage(null, 0)
+        assertEquals(null, requests.last().url.queryParameter("folder_id"))
+    }
+
+    @Test
+    fun moveUsesOnlyOneOfficialWriteAndDeleteIsUnfavorite() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            requests += request
+            """{"status":"ok"}"""
+        })
+        val row = story.copy(id = "42")
+        repo.moveFavorite(row, "8")
+        val move = requests.single()
+        assertEquals("POST", move.method)
+        assertEquals("/bbs/app/profile/fav/folder/move", move.url.encodedPath)
+        assertEquals("1", move.url.queryParameter("enable_new_style_collect"))
+        assertEquals(mapOf("folder_id" to "8", "link_id" to "42"), form(move))
+        repo.setCloudFavorite(row, false)
+        assertEquals("2", form(requests.last())["favour_type"])
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun rejectedMoveNeverFallsBackToDeletingOrRetrying() = runBlocking {
+        var calls = 0
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor {
+            calls++
+            """{"status":"failed","msg":"rejected"}"""
+        })
+        assertTrue(runCatching { repo.moveFavorite(story.copy(id = "42"), "7") }.isFailure)
+        assertTrue(runCatching { repo.moveFavorite(story.copy(id = "42"), "0") }.isFailure)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun selectedFolderUsesServerIdAndSeparateExplicitWrite() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/bbs/app/profile/fav/folders" ->
+                    """{"status":"ok","result":{"folders":[{"id":"7","name":"攻略"}]}}"""
+                "/bbs/app/profile/fav/folder/add" ->
+                    """{"status":"ok","result":{"folder":{"id":"93"}}}"""
+                "/bbs/app/link/favour" -> """{"status":"ok"}"""
+                else -> error("Unexpected request")
+            }
+        })
+        assertEquals(listOf(CloudFolder("7", "攻略")), repo.selectableFolders())
+        val created = repo.createFolder("稍后读")
+        assertEquals(2, requests.size)
+        assertEquals("稍后读", form(requests[1])["name"])
+        repo.setCloudFavorite(story, true, created.id, "42")
+        assertEquals(3, requests.size)
+        assertEquals("93", form(requests.last())["folder_id"])
+        assertEquals("42", form(requests.last())["userid"])
+        assertEquals("1", form(requests.last())["favour_type"])
     }
 
     @Test

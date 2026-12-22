@@ -587,8 +587,9 @@ internal fun HomeStoryCard(
   onOpen: (Story) -> Unit,
   onOpenSection: ((ArticleLabel) -> Unit)? = null,
   selected: Boolean = false,
+  onManageFavorite: (() -> Unit)? = null,
 ) {
-  val onBlockLongClick = rememberStoryCardBlockingLongClick(story)
+  val onBlockLongClick = onManageFavorite ?: rememberStoryCardBlockingLongClick(story)
   val hasCover = !noImages && !story.image.isNullOrBlank()
   val shape = RoundedCornerShape(20.dp)
   val cardModifier = Modifier.fillMaxWidth()
@@ -1210,6 +1211,23 @@ fun SearchScreen(
   )
   val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
   var confirmClear by remember { mutableStateOf(false) }
+  val openShared = cn.heyread.app.navigation.LocalOpenSharedLink.current
+  var candidate by remember { mutableStateOf<String?>(null) }
+  fun submitInput() {
+    val link = candidate ?: cn.heyread.app.navigation.firstSharedLink(state.query)
+    candidate = null
+    keyboard?.hide()
+    if (link != null) {
+      vm.setQuery("")
+      openShared(link)
+    } else vm.submit()
+  }
+  LaunchedEffect(candidate) {
+    if (candidate != null) {
+      kotlinx.coroutines.delay(750)
+      if (candidate != null) submitInput()
+    }
+  }
   val visibleHistory = vm.visibleHistory()
   val motion = LocalMotionEnabled.current
   val listIdentity = "search:${state.scope.type}:${state.scope.id}:${state.submittedQuery}"
@@ -1346,7 +1364,10 @@ fun SearchScreen(
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(
               value = state.query,
-              onValueChange = vm::setQuery,
+              onValueChange = { input ->
+                candidate = cn.heyread.app.navigation.firstSharedLink(input)
+                vm.setQuery(input)
+              },
               modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("search-query"),
               placeholder = { Text("搜索小黑盒帖子") },
               leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -1358,16 +1379,14 @@ fun SearchScreen(
               keyboardActions =
                 androidx.compose.foundation.text.KeyboardActions(
                   onSearch = {
-                    keyboard?.hide()
-                    vm.submit()
+                    submitInput()
                   }
                 ),
             )
             Spacer(Modifier.height(16.dp))
             MotionButton(
               onClick = {
-                keyboard?.hide()
-                vm.submit()
+                submitInput()
               },
               enabled =
                 state.query.isNotBlank() &&
@@ -1991,7 +2010,18 @@ fun DetailScreen(
   val commentsChromeConnection = rememberScrollChromeConnection(
     detailChrome, commentsList, commentsPageActive, detailChromeSuspended || commentsRefreshing,
   )
+  var chooseFolder by remember(key, account.revision, account.session?.userId) { mutableStateOf(false) }
+  if (chooseFolder && signedInHeybox) {
+    androidx.compose.runtime.key(key, account.revision, account.session?.userId) {
+      FolderPicker(social.favorited == true, { socialViewModel.folders() },
+        { socialViewModel.createFolder(it) }, { chooseFolder = false }) { id ->
+        chooseFolder = false
+        socialViewModel.saveToFolder(s, id) { accountViewModel.noteCloudFavorite(s, true) }
+      }
+    }
+  }
   ArticleActionLayout(
+    onLongFavorite = { if (signedInHeybox) chooseFolder = true else onLogin() },
     modifier = Modifier.fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
       .pageInputGate(isCurrentPage),
@@ -2001,7 +2031,7 @@ fun DetailScreen(
     editing = showCommentSheet,
     social = social,
     signedIn = signedInHeybox,
-    onLike = { if (signedInHeybox) socialViewModel.like(s) else onLogin() },
+    onLike = { if (signedInHeybox) socialViewModel.like(s) { liked, count -> accountViewModel.noteArticleLike(s, liked, count) } else onLogin() },
     onComment = {
       if (!signedInHeybox) onLogin()
       else if (socialViewModel.selectCommentTarget(s, ReplyTarget.MainComment))
@@ -2066,7 +2096,10 @@ fun DetailScreen(
         ) {
           LazyColumn(
             state = detailList,
-            modifier = Modifier.fillMaxSize().nestedScroll(bodyChromeConnection).testTag("article-body-list"),
+            modifier = Modifier.fillMaxSize().nestedScroll(bodyChromeConnection)
+              .articleDoubleTapLike(detailList, signedInHeybox && social.liked == false && !social.likeBusy, key, account.revision) {
+                socialViewModel.likeIfNeeded(s) { liked, count -> accountViewModel.noteArticleLike(s, liked, count) }
+              }.testTag("article-body-list"),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 18.dp, bottom = 18.dp + LocalScrollEdges.current.bottom + actionClearance),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
@@ -3200,6 +3233,7 @@ fun MineScreen(
       onAccentChange = vm::setAccent,
       onMotionChange = vm::setMotionEnabled,
       onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+      onTabletRailChange = vm::setTabletRail,
       onFloatingBottomBarChange = vm::setFloatingBottomBar,
       onFloatingArticleActionsChange = vm::setFloatingArticleActions,
       onScrollChromeScopeChange = vm::setScrollChromeScope,

@@ -8,6 +8,7 @@ import cn.heyread.app.data.account.AccountRepository
 import cn.heyread.app.data.account.AccountSession
 import cn.heyread.app.data.account.AccountSessionExpiredException
 import cn.heyread.app.data.account.CloudFolder
+import cn.heyread.app.data.account.CY_SCOPE
 import cn.heyread.app.data.account.FullArticle
 import cn.heyread.app.data.account.QrChallenge
 import cn.heyread.app.data.account.QrPollResult
@@ -15,6 +16,7 @@ import cn.heyread.app.data.account.RemoteComment
 import cn.heyread.app.data.account.SessionStore
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.data.model.libraryKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -32,6 +34,35 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+internal fun FullArticle.mergePendingSocialWrites(before: FullArticle?, current: FullArticle?): FullArticle {
+    if (before == null || current == null || before === current) return this
+    val likeChanged = before.isLiked != current.isLiked || before.likeCount != current.likeCount
+    return copy(
+        isLiked = if (likeChanged) current.isLiked else isLiked,
+        likeCount = if (likeChanged) current.likeCount else likeCount,
+        isFavorited = if (before.isFavorited != current.isFavorited) current.isFavorited else isFavorited,
+    )
+}
+
+internal fun AccountUiState.withArticleSocial(
+    key: String, liked: Boolean? = null, count: Int? = null, saved: Boolean? = null,
+): AccountUiState {
+    val article = fullArticles[key] ?: return this
+    return copy(fullArticles = fullArticles + (key to article.copy(
+        isLiked = liked ?: article.isLiked,
+        likeCount = count ?: article.likeCount,
+        isFavorited = saved ?: article.isFavorited,
+    )))
+}
+
+internal fun Story.canManageFavorite() = source == Source.HEYBOX && id.matches(Regex("[1-9][0-9]*"))
+
+internal fun Story.matchesFavorite(query: String) = query.isBlank() ||
+    title.contains(query, ignoreCase = true) || excerpt.contains(query, ignoreCase = true) ||
+    author.contains(query, ignoreCase = true) || cyRecord?.let {
+        it.text.contains(query, true) || it.quotedText.contains(query, true) || it.quotedAuthor.contains(query, true)
+    } == true
 
 data class AccountUiState(
     val session: AccountSession? = null,
@@ -57,6 +88,12 @@ data class AccountUiState(
     val historyAuthorErrorIds: Set<String> = emptySet(),
     val favoritesHasMore: Boolean = true,
     val historyHasMore: Boolean = true,
+    val favoriteQuery: String = "",
+    val favoriteOffset: Int = 0,
+    val favoriteScanning: Boolean = false,
+    val favoriteSelection: Set<String> = emptySet(),
+    val favoriteBatchBusy: Boolean = false,
+    val favoriteNotice: String? = null,
     val favoritesPage: Int = 0,
     val historyPage: Int = 0,
     val cloudFavoriteIds: Set<String> = emptySet(),
@@ -218,6 +255,7 @@ class AccountViewModel @Inject constructor(
         val job = launchPrivate {
             try {
                 val article = repository.loadFullArticle(story)
+                    .mergePendingSocialWrites(snapshot.fullArticles[key], mutableState.value.fullArticles[key])
                 if (
                     !sessionCurrent(snapshot.revision, session.userId) ||
                         commentToken != (commentGenerations[key] ?: 0L)
@@ -282,9 +320,10 @@ class AccountViewModel @Inject constructor(
                         token != (commentGenerations[key] ?: 0L)
                 )
                     return@launchPrivate
+                val current = mutableState.value.fullArticles[key] ?: return@launchPrivate
                 val updated =
-                    article.copy(
-                        comments = (article.comments + page.comments).distinctBy(RemoteComment::id),
+                    current.copy(
+                        comments = (current.comments + page.comments).distinctBy(RemoteComment::id),
                         page = article.page + 1,
                         hasMoreComments = page.hasMore,
                     )
@@ -495,14 +534,41 @@ class AccountViewModel @Inject constructor(
         }
     }
 
-    fun loadCloudFavorites(folderId: String? = mutableState.value.cloudFolderId, page: Int = 0) {
+    fun searchFavorites(query: String, readAll: Boolean = false) {
+        val current = mutableState.value
+        if (current.favoriteBatchBusy || current.favoriteSelection.isNotEmpty()) return
+        mutableState.value = current.copy(
+            favoriteQuery = query.trim().take(120), cloudFavorites = emptyList(),
+            favoriteOffset = 0, favoritesPage = 0, favoritesHasMore = true, favoriteNotice = null,
+        )
+        loadCloudFavorites(readAll = readAll)
+    }
+
+    fun stopFavoriteScan() {
+        val current = mutableState.value
+        if (!current.favoriteScanning) return
+        cloudGeneration++
+        cloudJob?.cancel()
+        mutableState.value = current.copy(
+            cloudLoading = false, cloudRefreshing = false, cloudAppending = false,
+            favoriteScanning = false, favoritesHasMore = true,
+            favoriteNotice = "已停止查找，当前结果不完整，可继续加载。",
+        )
+    }
+
+    fun loadCloudFavorites(folderId: String? = mutableState.value.cloudFolderId, page: Int = 0,
+                           readAll: Boolean = false) {
         val snapshot = mutableState.value
         val session = snapshot.session ?: return
+        if (snapshot.favoriteBatchBusy || snapshot.favoriteSelection.isNotEmpty()) return
+        val scan = readAll || snapshot.favoriteQuery.isNotEmpty()
         val request = ++cloudGeneration
         cloudJob?.cancel()
         resetHistoryAuthorRequests(clearAttempts = true)
         mutableState.value =
             snapshot.copy(
+                favoriteScanning = scan, favoriteNotice = null,
+                favoriteOffset = if (page == 0) 0 else snapshot.favoriteOffset,
                 cloudLoading = true,
                 cloudRefreshing = page == 0 && snapshot.cloudFavorites.isNotEmpty(),
                 cloudAppending = page > 0,
@@ -514,38 +580,38 @@ class AccountViewModel @Inject constructor(
         cloudJob =
             viewModelScope.launch {
                 try {
-                    val folders =
-                        mutableState.value.folders.ifEmpty { repository.loadFavoriteFolders() }
-                    val selected = folderId
-                    val result = repository.loadCloudFavorites(selected, page)
-                    if (
-                        request != cloudGeneration ||
-                            !sessionCurrent(snapshot.revision, session.userId)
-                    )
-                        return@launch
-                    if (
-                        mutableState.value.cloudMode != "favorites" ||
-                            mutableState.value.cloudFolderId != null &&
-                                mutableState.value.cloudFolderId != selected
-                    )
-                        return@launch
-                    val previous = if (page == 0) emptyList() else mutableState.value.cloudFavorites
-                    mutableState.value =
-                        mutableState.value.copy(
-                            folders = folders,
-                            cloudFolderId = selected,
-                            cloudFavorites =
-                                (previous + result.stories).distinctBy { "${it.source}:${it.id}" },
-                            favoritesPage = page,
-                            favoritesHasMore = result.hasMore,
-                            cloudFavoriteIds =
-                                mutableState.value.cloudFavoriteIds +
-                                    result.stories.map { "${it.source}:${it.id}" },
-                            cloudLoading = false,
-                            cloudRefreshing = false,
-                            cloudAppending = false,
-                            cloudError = null,
+                    val folders = if (page == 0 && folderId != CY_SCOPE) repository.selectableFolders() else snapshot.folders
+                    val results = linkedMapOf<String, Story>()
+                    if (page > 0) snapshot.cloudFavorites.forEach { results[it.libraryKey] = it }
+                    var offset = if (page == 0) 0 else snapshot.favoriteOffset
+                    var index = page
+                    var previousIds: List<String>? = null
+                    while (true) {
+                        if (request != cloudGeneration || !sessionCurrent(snapshot.revision, session.userId)) return@launch
+                        val result = repository.favoritePage(folderId, offset)
+                        if (request != cloudGeneration || !sessionCurrent(snapshot.revision, session.userId)) return@launch
+                        val ids = result.stories.map { it.libraryKey }
+                        check(ids.isEmpty() || ids != previousIds) { "收藏分页重复，请刷新后重试。" }
+                        previousIds = ids
+                        offset += result.rawCount
+                        result.stories.filter { it.matchesFavorite(snapshot.favoriteQuery) }
+                            .forEach { results[it.libraryKey] = it }
+                        val more = result.hasMore && result.rawCount > 0
+                        val keepReading = more && (scan || results.isEmpty())
+                        val now = mutableState.value
+                        mutableState.value = now.copy(
+                            folders = folders, cloudFolderId = folderId,
+                            cloudFavorites = results.values.toList(),
+                            favoritesPage = index, favoriteOffset = offset,
+                            favoritesHasMore = more, favoriteScanning = keepReading,
+                            cloudFavoriteIds = if (folderId == CY_SCOPE) now.cloudFavoriteIds else now.cloudFavoriteIds + result.stories.map { SocialActionsViewModel.key(it) },
+                            cloudLoading = keepReading, cloudRefreshing = false,
+                            cloudAppending = false, cloudError = null,
                         )
+                        if (!keepReading) break
+                        index++
+                        delay(150)
+                    }
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     if (error is AccountSessionExpiredException) expireSession(snapshot.revision)
@@ -555,6 +621,7 @@ class AccountViewModel @Inject constructor(
                     )
                         mutableState.value =
                             mutableState.value.copy(
+                                favoriteScanning = false,
                                 cloudLoading = false,
                                 cloudRefreshing = false,
                                 cloudAppending = false,
@@ -750,6 +817,7 @@ class AccountViewModel @Inject constructor(
                 cloudAppending = page > 0,
                 cloudError = null,
                 cloudMode = "history",
+                favoriteScanning = false, favoriteSelection = emptySet(),
                 historyAuthorGeneration = request,
                 historyAuthorLoadingIds = emptySet(),
                 historyAuthorErrorIds = if (page == 0) emptySet() else snapshot.historyAuthorErrorIds,
@@ -794,10 +862,61 @@ class AccountViewModel @Inject constructor(
             }
     }
 
+    fun setFavoriteSelection(ids: Set<String>) {
+        val now = mutableState.value
+        if (now.cloudFolderId == CY_SCOPE || now.favoriteBatchBusy || now.cloudMode != "favorites" || now.favoriteScanning) return
+        val available = now.cloudFavorites.filter { it.canManageFavorite() }.map { it.id }.toSet()
+        mutableState.value = now.copy(favoriteSelection = ids.intersect(available), favoriteNotice = null)
+    }
+
+    fun manageFavorites(target: CloudFolder?) {
+        val start = mutableState.value
+        val session = start.session ?: return
+        if (start.cloudFolderId == CY_SCOPE || start.cloudMode != "favorites" || start.favoriteBatchBusy || start.favoriteScanning) return
+        if (target != null && (target !in start.folders || target.id == start.cloudFolderId)) return
+        val rows = start.cloudFavorites.filter { it.id in start.favoriteSelection && it.canManageFavorite() }
+        if (rows.isEmpty() || rows.size != start.favoriteSelection.size) return
+        cloudGeneration++
+        cloudJob?.cancel()
+        mutableState.value = start.copy(favoriteBatchBusy = true, cloudLoading = false,
+            cloudAppending = false, cloudRefreshing = false, favoriteNotice = "正在处理 0 / " + rows.size)
+        launchPrivate {
+            var done = 0
+            try {
+                for (story in rows) {
+                    if (!sessionCurrent(start.revision, session.userId)) return@launchPrivate
+                    if (target == null) repository.setCloudFavorite(story, false)
+                    else repository.moveFavorite(story, target.id)
+                    if (!sessionCurrent(start.revision, session.userId)) return@launchPrivate
+                    if (target == null) noteCloudFavorite(story, false)
+                    done++
+                    val now = mutableState.value
+                    val remove = target == null || start.cloudFolderId != null
+                    mutableState.value = now.copy(
+                        cloudFavorites = if (remove) now.cloudFavorites.filterNot { it.id == story.id } else now.cloudFavorites,
+                        favoriteOffset = (now.favoriteOffset - if (remove) 1 else 0).coerceAtLeast(0),
+                        favoriteSelection = now.favoriteSelection - story.id,
+                        favoriteNotice = "正在处理 " + done + " / " + rows.size,
+                    )
+                }
+                mutableState.value = mutableState.value.copy(favoriteBatchBusy = false,
+                    favoriteNotice = if (target == null) "已取消收藏 " + done + " 篇" else "已移动 " + done + " 篇至「" + target.name + "」")
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (!sessionCurrent(start.revision, session.userId)) return@launchPrivate
+                if (error is AccountSessionExpiredException) expireSession(start.revision)
+                else mutableState.value = mutableState.value.copy(favoriteBatchBusy = false,
+                    favoriteNotice = "已完成 " + done + " / " + rows.size + "，其余未确认，已停止。请先刷新核实。")
+            }
+        }
+    }
+
     fun selectCloudFolder(folder: CloudFolder) {
+        if (mutableState.value.favoriteBatchBusy) return
         mutableState.value =
             mutableState.value.copy(
                 cloudFolderId = folder.id,
+                favoriteQuery = "", favoriteSelection = emptySet(), favoriteOffset = 0,
                 cloudFavorites = emptyList(),
                 favoritesPage = 0,
                 favoritesHasMore = true,
@@ -806,9 +925,11 @@ class AccountViewModel @Inject constructor(
     }
 
     fun selectAllCloudFavorites() {
+        if (mutableState.value.favoriteBatchBusy) return
         mutableState.value =
             mutableState.value.copy(
                 cloudFolderId = null,
+                favoriteQuery = "", favoriteSelection = emptySet(), favoriteOffset = 0,
                 cloudFavorites = emptyList(),
                 favoritesPage = 0,
                 favoritesHasMore = true,
@@ -832,15 +953,24 @@ class AccountViewModel @Inject constructor(
         else loadCloudFavorites(current.cloudFolderId, 0)
     }
 
+    fun noteArticleLike(story: cn.heyread.app.data.model.Story, liked: Boolean, count: Int?) {
+        mutableState.value = mutableState.value.withArticleSocial(
+            SocialActionsViewModel.key(story), liked = liked, count = count,
+        )
+    }
+
     fun noteCloudFavorite(story: cn.heyread.app.data.model.Story, saved: Boolean) {
         val key = "${story.source}:${story.id}"
         mutableState.value =
-            mutableState.value.copy(
+            mutableState.value.withArticleSocial(key, saved = saved).copy(
                 cloudFavoriteIds =
                     if (saved) mutableState.value.cloudFavoriteIds + key
                     else mutableState.value.cloudFavoriteIds - key,
                 cloudFavorites =
-                    if (saved)
+                    if (mutableState.value.cloudFolderId == CY_SCOPE) mutableState.value.cloudFavorites
+                    else if (saved && (mutableState.value.cloudFolderId != null || mutableState.value.favoriteQuery.isNotEmpty()))
+                        mutableState.value.cloudFavorites
+                    else if (saved)
                         (mutableState.value.cloudFavorites + story).distinctBy {
                             "${it.source}:${it.id}"
                         }

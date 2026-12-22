@@ -9,6 +9,19 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SharedPostTest {
+  @Test fun extractsSupportedLinkFromProse() {
+    val url = "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&link_id=0a357303e259"
+    assertEquals(url, firstSharedLink("标题 https://example.org/\n【$url】。heybox://user?user_id=123"))
+    assertEquals("heybox://user?user_id=123", firstSharedLink("看这里：heybox://user?user_id=123。"))
+    assertEquals(url, firstSharedLink("分享\n$url"))
+  }
+
+  @Test fun rejectsUnrelatedSharedText() {
+    for (text in listOf(null, "", "普通文字", "file:///data/test", "https://www.xiaoheihe.cn.bad/app/bbs/link/123",
+      "heybox://web?url=https%3A%2F%2Fexample.org", "heybox://link?link_id=1&link_id=2",
+      "a".repeat(MAX_SHARED_TEXT) + "heybox://user?user_id=123")) assertNull(firstSharedLink(text))
+  }
+
   @Test fun mobileShareUsesCanonicalLinkIdInsteadOfTrackingToken() {
     val url = "https://www.xiaoheihe.cn/bbs/post_share?link_id=3dca73063133&h_camp=link&new_post_share_style_v2=1&h_src=YXBwX3NoYXJl"
     assertEquals(HeyboxLink.Share("3dca73063133"), parseHeyboxLink(url))

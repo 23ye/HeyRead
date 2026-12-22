@@ -28,7 +28,24 @@ data class Story(
     val detailBlocks: List<ArticleBlock>? = null,
     /** Short-lived video metadata from the public feed; never serialized to history. */
     val feedVideo: ArticleBlock.Video? = null,
+    /** Only for the signed-in CY list. Removed before opening a story. */
+    val cyRecord: CyRecord? = null,
 )
+
+data class CyRecord(
+    val commentId: String?,
+    val text: String,
+    val reply: Boolean,
+    val quotedText: String,
+    val quotedAuthor: String,
+    val created: String,
+)
+
+internal val Story.libraryKey: String
+    get() = cyRecord?.let {
+        val key = it.commentId ?: "fallback:" + it.hashCode()
+        "cy:$id:$key"
+    } ?: "$source:$id"
 
 data class AuthorProfile(
     val name: String,

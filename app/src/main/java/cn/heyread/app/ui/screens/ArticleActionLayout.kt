@@ -1,5 +1,6 @@
 package cn.heyread.app.ui.screens
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +42,7 @@ internal fun ArticleActionLayout(
   onLike: () -> Unit,
   onComment: () -> Unit,
   onFavorite: () -> Unit,
+  onLongFavorite: () -> Unit = {},
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val canLike = !signedIn || (social.liked != null && !social.likeBusy)
@@ -62,7 +64,10 @@ internal fun ArticleActionLayout(
           TextButton(onClick = onComment, modifier = Modifier.weight(1f)) {
             Text("评论${social.commentCount?.let { " · $it" } ?: ""}")
           }
-          TextButton(onClick = onFavorite, enabled = canFavorite, modifier = Modifier.weight(1f)) {
+          Box(Modifier.weight(1f).heightIn(min = 48.dp).combinedClickable(
+            enabled = canFavorite, role = Role.Button, onLongClickLabel = "选择收藏夹",
+            onLongClick = onLongFavorite, onClick = onFavorite,
+          ), contentAlignment = Alignment.Center) {
             Text("${if (social.favorited == true) "★" else "☆"} 收藏")
           }
         }
@@ -99,7 +104,7 @@ internal fun ArticleActionLayout(
               Modifier.widthIn(max = slot), onComment)
             Spacer(Modifier.width(8.dp))
             ActionPill("favorite", "收藏", social.favorited == true, canFavorite, null, true,
-              Modifier.width(52.dp), onFavorite)
+              Modifier.width(52.dp), onFavorite, onLongFavorite)
           }
         }
       }
@@ -117,14 +122,16 @@ private fun ActionPill(
   compact: Boolean,
   modifier: Modifier,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
   val description = label + (count?.let { "，$it" } ?: "")
   val foreground = if (active) colors.onPrimary else colors.onSecondaryContainer
   Surface(
-    onClick = onClick,
-    enabled = enabled,
-    modifier = modifier.height(52.dp).widthIn(min = 52.dp).testTag("article-action-$id")
+    modifier = modifier.height(52.dp).combinedClickable(
+      enabled = enabled, onClick = onClick, onLongClick = onLongClick,
+      onLongClickLabel = if (onLongClick != null) "选择收藏夹" else null,
+    ).widthIn(min = 52.dp).testTag("article-action-$id")
       .semantics {
         contentDescription = description
         role = Role.Button

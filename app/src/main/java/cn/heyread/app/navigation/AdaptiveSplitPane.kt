@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -63,6 +64,7 @@ import cn.heyread.app.ui.motion.pageInputGate
 // Only root lists need trailing space. The detail pane owns its own safe area.
 internal data class PaneEdges(val top: Dp = 0.dp, val bottom: Dp = 0.dp)
 internal val LocalPaneEdges = compositionLocalOf { PaneEdges() }
+internal val LocalTabletWindow = compositionLocalOf { false }
 internal val LocalFloatingBarInset = compositionLocalOf { 0.dp }
 
 @Composable
@@ -83,10 +85,14 @@ internal fun AdaptiveSplitPane(
     scrollChrome: ScrollChromeState? = null,
     floatingBottomBar: Boolean = false,
     systemEdges: PaneEdges = PaneEdges(),
+    navigationRail: (@Composable () -> Unit)? = null,
     bottomBar: @Composable (Modifier) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val availableWidth = maxWidth.value
+        val isDualPane = maxWidth.value >= SPLIT_PANE_BREAKPOINT_DP
+        val useRail = isDualPane && bottomBarVisible && navigationRail != null
+        val railWidth = if (useRail) 80.dp else 0.dp
+        val availableWidth = (maxWidth - railWidth).value
         val viewportWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
         var previousAvailableWidth by remember { mutableFloatStateOf(availableWidth) }
         SideEffect {
@@ -95,7 +101,6 @@ internal fun AdaptiveSplitPane(
                 onWindowWidthChanged()
             }
         }
-        val isDualPane = availableWidth >= SPLIT_PANE_BREAKPOINT_DP
         val dividerWidth = SPLIT_PANE_DIVIDER_DP.coerceAtMost(availableWidth)
         var fraction by remember {
             mutableFloatStateOf(
@@ -116,7 +121,7 @@ internal fun AdaptiveSplitPane(
             )
         }
         // Keep the home layout stable even when the phone detail temporarily covers it.
-        val hasBar = bottomBarVisible && barMotion.occupiesSpace
+        val hasBar = !useRail && bottomBarVisible && barMotion.occupiesSpace
         val barHeight = if (floatingBottomBar) {
             80.dp + 16.dp * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
         } else 80.dp
@@ -183,6 +188,7 @@ internal fun AdaptiveSplitPane(
                 CompositionLocalProvider(
                     LocalCoverCoordinateTransforms provides rootTransforms,
                     LocalFloatingBarInset provides floatingInset,
+                    LocalTabletWindow provides isDualPane,
                     LocalPaneEdges provides mainEdges,
                 ) {
                     Box(
@@ -193,6 +199,7 @@ internal fun AdaptiveSplitPane(
                 }
                 CompositionLocalProvider(
                     LocalCoverCoordinateTransforms provides detailTransforms,
+                    LocalTabletWindow provides isDualPane,
                     LocalPaneEdges provides systemEdges,
                 ) {
                     Box(
@@ -236,7 +243,7 @@ internal fun AdaptiveSplitPane(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize().clipToBounds().testTag("adaptive-pane-layout"),
+            modifier = Modifier.absolutePadding(left = railWidth).fillMaxSize().clipToBounds().testTag("adaptive-pane-layout"),
         ) { measurables, constraints ->
             val widthPx = constraints.maxWidth
             val heightPx = constraints.maxHeight
@@ -269,6 +276,13 @@ internal fun AdaptiveSplitPane(
                     divider.place(leftPx + gapPx / 2 - divider.width / 2, 0, zIndex = 2f)
                 if (showBottomBar) bar.place(0, heightPx - barHeightPx, zIndex = 0.5f)
             }
+        }
+        if (useRail) {
+            Box(
+                Modifier.align(androidx.compose.ui.AbsoluteAlignment.TopLeft)
+                    .width(railWidth).fillMaxHeight()
+                    .padding(top = systemEdges.top, bottom = systemEdges.bottom),
+            ) { navigationRail?.invoke() }
         }
     }
 }

@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -916,6 +918,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
         LocalSharedCoverCoordinator provides sharedCoverCoordinator,
         LocalPageTransitionRecords provides (pageTransitionRecords ?: emptyMap()),
         LocalPaneResizeEpoch provides paneResizeEpoch,
+        LocalOpenSharedLink provides { url -> links.accept(url, internal = true) },
         LocalRootRefresh provides refresh,
         LocalScrollChrome provides scrollChrome,
         LocalScrollChromeInputSuspended provides keyboardVisible,
@@ -944,6 +947,9 @@ fun HeyReadNavigation(vm: AppViewModel) {
             systemEdges = PaneEdges(safeTop, safeBottom - fixedBottom),
             savedLeftFraction = leftPaneFraction,
             paneOpen = detailPaneOpen,
+            navigationRail = if (ui.tabletRail) {
+              { HeyReadNavigationRail(rootRoute.orEmpty(), motionEnabled, refresh::request, ::navigateRootTab) }
+            } else null,
             floatingBottomBar = ui.floatingBottomBar,
             bottomBarVisible = rootRoute in listOf("discover", "games", "dynamic", "mine"),
             scrollChrome = scrollChrome,
@@ -1304,6 +1310,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                                 onAccentChange = vm::setAccent,
                                 onMotionChange = vm::setMotionEnabled,
                                 onScrollChromeEnabledChange = vm::setScrollChromeEnabled,
+                                onTabletRailChange = vm::setTabletRail,
                                 onFloatingBottomBarChange = vm::setFloatingBottomBar,
                                 onFloatingArticleActionsChange = vm::setFloatingArticleActions,
                                 onScrollChromeScopeChange = vm::setScrollChromeScope,
@@ -1370,6 +1377,7 @@ internal class RootRefresh {
   }
 }
 
+internal val LocalOpenSharedLink = staticCompositionLocalOf<(String) -> Unit> { {} }
 private val LocalRootRefresh = staticCompositionLocalOf<RootRefresh?> { null }
 
 @Composable
@@ -1402,6 +1410,55 @@ private fun Modifier.rootTabAction(
   }
 }
 
+private val rootTabs =
+    listOf(
+      Triple("discover", "发现", Icons.Filled.Home),
+      Triple("games", "游戏", Icons.Filled.Star),
+      Triple("dynamic", "动态", Icons.AutoMirrored.Filled.List),
+      Triple("mine", "我的", Icons.Filled.Person),
+    )
+
+@Composable
+internal fun HeyReadNavigationRail(
+  route: String,
+  motionEnabled: Boolean,
+  onRefresh: (String) -> Unit,
+  onNavigate: (String) -> Unit,
+) {
+  Surface(Modifier.fillMaxSize().testTag("tablet-navigation-rail"),
+    color = MaterialTheme.colorScheme.surfaceContainer) {
+    Column(
+      Modifier.fillMaxSize().verticalScroll(rememberScrollState()).selectableGroup()
+        .padding(vertical = 12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      rootTabs.forEach { (name, label, icon) ->
+        val active = name == route
+        Column(
+          Modifier.fillMaxWidth().heightIn(min = 72.dp)
+            .rootTabAction(name, active, onRefresh, onNavigate).testTag("root-tab-$name")
+            .padding(vertical = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Box(Modifier.width(64.dp).height(32.dp), contentAlignment = Alignment.Center) {
+            RootTabCapsule(active, motionEnabled, name)
+            Icon(icon, contentDescription = null, modifier = Modifier.testTag("root-tab-icon-$name"),
+              tint = if (active) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          Spacer(Modifier.height(4.dp))
+          Text(label, modifier = Modifier.testTag("root-tab-label-$name"),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) MaterialTheme.colorScheme.onSurface
+              else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+    }
+  }
+}
+
 @Composable
 internal fun HeyReadBottomBar(
   route: String,
@@ -1410,13 +1467,7 @@ internal fun HeyReadBottomBar(
   onRefresh: (String) -> Unit = {},
   onNavigate: (String) -> Unit,
 ) {
-  val tabs =
-    listOf(
-      Triple("discover", "发现", Icons.Filled.Home),
-      Triple("games", "游戏", Icons.Filled.Star),
-      Triple("dynamic", "动态", Icons.AutoMirrored.Filled.List),
-      Triple("mine", "我的", Icons.Filled.Person),
-    )
+  val tabs = rootTabs
   if (floating) {
     BoxWithConstraints(
       Modifier.fillMaxSize().padding(top = 6.dp, bottom = 10.dp),

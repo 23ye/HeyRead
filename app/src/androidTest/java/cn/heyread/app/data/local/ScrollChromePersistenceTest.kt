@@ -25,12 +25,18 @@ class ScrollChromePersistenceTest {
     reopen().setFloatingArticleActions(true)
     assertTrue(reopen().getStartupAppearance().floatingArticleActions)
     assertFalse(reopen().getStartupAppearance().floatingBottomBar)
+    assertFalse(reopen().getStartupAppearance().tabletRail)
+    reopen().setTabletRail(true)
     reopen().setFloatingBottomBar(true)
     assertTrue(reopen().getStartupAppearance().floatingBottomBar)
     reopen().setFloatingArticleActions(false)
     assertFalse(reopen().getStartupAppearance().floatingArticleActions)
     assertTrue(reopen().getStartupAppearance().floatingBottomBar)
+    assertTrue(reopen().getStartupAppearance().tabletRail)
     reopen().setFloatingBottomBar(false)
+    assertTrue(reopen().getStartupAppearance().tabletRail)
+    reopen().setTabletRail(false)
+    assertFalse(reopen().getStartupAppearance().tabletRail)
     assertFalse(reopen().getStartupAppearance().floatingBottomBar)
   }
 

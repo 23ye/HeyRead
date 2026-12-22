@@ -68,9 +68,12 @@ data class ReplyTarget(
     }
 }
 
+// UI-only scope, never sent as a folder_id.
+const val CY_SCOPE = "local:cy"
+
 data class CloudFolder(val id: String, val name: String)
 
-data class CloudListPage(val stories: List<Story>, val hasMore: Boolean)
+data class CloudListPage(val stories: List<Story>, val hasMore: Boolean, val rawCount: Int = stories.size)
 
 data class CommentPage(
     val comments: List<RemoteComment>,

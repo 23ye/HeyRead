@@ -44,6 +44,7 @@ import cn.heyread.app.data.model.ArticleLabel
 import cn.heyread.app.data.model.ContentBlockingScope
 import cn.heyread.app.data.model.HomeLayout
 import cn.heyread.app.data.model.Story
+import cn.heyread.app.data.model.libraryKey
 import cn.heyread.app.ui.components.ContentBlockingNotice
 import cn.heyread.app.ui.components.LocalPaneResizeEpoch
 import cn.heyread.app.ui.components.PageTopBar
@@ -56,6 +57,7 @@ import cn.heyread.app.ui.motion.StaggeredCard
 import cn.heyread.app.ui.motion.cancelSharedCoverOnScroll
 import cn.heyread.app.ui.motion.pageInputGate
 import cn.heyread.app.ui.motion.rememberFirstVisibleBatch
+import cn.heyread.app.viewmodel.canManageFavorite
 import cn.heyread.app.viewmodel.AccountUiState
 import cn.heyread.app.viewmodel.AccountViewModel
 import com.google.zxing.BarcodeFormat
@@ -283,8 +285,24 @@ fun AccountLibraryScreen(
       isCurrentPage = isCurrentPage,
       listState = listState,
     )
+  val selecting = !history && (state.favoriteSelection.isNotEmpty() || state.favoriteBatchBusy)
+  val eligible = remember(blocking.items, history) {
+    if (history) emptySet() else blocking.items.filter { it.canManageFavorite() }.map { it.id }.toSet()
+  }
+  fun toggleFavorite(story: Story) {
+    if (story.id !in eligible || state.favoriteBatchBusy) return
+    val ids = state.favoriteSelection
+    account.setFavoriteSelection(if (story.id in ids) ids - story.id else ids + story.id)
+  }
+  androidx.activity.compose.BackHandler(enabled = selecting && isCurrentPage) {
+    if (!state.favoriteBatchBusy) account.setFavoriteSelection(emptySet())
+  }
+  LaunchedEffect(state.cloudFolderId, state.favoriteQuery, history) {
+    if (!history && isCurrentPage && (state.cloudFavorites.isEmpty() || state.cloudLoading))
+      listState.scrollToItem(0)
+  }
   val storyKeys =
-    remember(blocking.items) { blocking.items.map { "${it.source}:${it.id}" }.toSet() }
+    remember(blocking.items) { blocking.items.map { it.libraryKey }.toSet() }
   val firstBatch = rememberFirstVisibleBatch(listIdentity, listState, storyKeys, motion)
   val paneResizeEpoch = LocalPaneResizeEpoch.current
   val layoutGateSaver =
@@ -323,10 +341,13 @@ fun AccountLibraryScreen(
     ) {
       mutableStateListOf<String>()
     }
-  val hasMore = if (history) state.historyHasMore else state.favoritesHasMore
+  val hasMore = if (history) state.historyHasMore else state.favoritesHasMore && !selecting
+  val allowAutoLoad = history || (state.favoriteQuery.isEmpty() && state.favoriteNotice == null)
+
   LaunchedEffect(
     listState,
     stories.size,
+    allowAutoLoad,
     hasMore,
     state.cloudLoading,
     state.cloudError,
@@ -340,7 +361,7 @@ fun AccountLibraryScreen(
     snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
       .collect { last ->
         if (
-          isCurrentPage &&
+          isCurrentPage && allowAutoLoad &&
             !resizePaginationSuppressed &&
             (!history ||
               (historyLayoutGate.observedLayout == homeLayout &&
@@ -357,7 +378,7 @@ fun AccountLibraryScreen(
       }
   }
   val chrome = rememberScrollChromeState(
-    scrollChromeEnabled && state.session != null && blocking.items.isNotEmpty(),
+    scrollChromeEnabled && !selecting && state.session != null && blocking.items.isNotEmpty(),
     "top", motion, listIdentity,
   )
   val chromeConnection = rememberScrollChromeConnection(
@@ -369,7 +390,8 @@ fun AccountLibraryScreen(
       .background(MaterialTheme.colorScheme.background)
       .pageInputGate(isCurrentPage),
     topBar = {
-      PageTopBar(title, isRoot = isRoot, onBack = onBack)
+      if (selecting) FavoriteSelectionBar(state, account, eligible)
+      else PageTopBar(title, isRoot = isRoot, onBack = onBack)
     },
   ) { topOverlayHeight ->
     val pullState = rememberPullToRefreshState()
@@ -385,7 +407,7 @@ fun AccountLibraryScreen(
       },
       onRefresh = {
         chrome.show()
-        account.refreshCloud()
+        if (!selecting && !state.favoriteScanning) account.refreshCloud()
       },
       modifier = Modifier.weight(1f),
     ) {
@@ -407,30 +429,16 @@ fun AccountLibraryScreen(
           }
           item { Button(onClick = onLogin) { Text("登录小黑盒") } }
         } else {
-          if (!history)
-            item {
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-              ) {
-                FilterChip(
-                  selected = state.cloudFolderId == null,
-                  onClick = account::selectAllCloudFavorites,
-                  label = { Text("全部收藏") },
-                )
-                state.folders.forEach { folder ->
-                  FilterChip(
-                    selected = state.cloudFolderId == folder.id,
-                    onClick = { account.selectCloudFolder(folder) },
-                    label = { Text(folder.name) },
-                  )
-                }
-              }
-            }
+          if (!history) item(key = "favorite-controls") {
+            FavoriteBrowserControls(state, account, selecting)
+          }
           item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
               Text(
-                if (history) "来自小黑盒账号" else "来自小黑盒收藏夹",
+                if (history) "来自小黑盒账号" else if (state.favoriteQuery.isNotEmpty())
+                  "「" + state.favoriteQuery + "」匹配 " + stories.size + " 篇 · 小黑盒收藏"
+                else if (state.cloudFolderId == cn.heyread.app.data.account.CY_SCOPE) "小黑盒 CY · 插眼记录"
+                else "小黑盒收藏 · 长按文章可多选",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
               if (history && state.historyAuthorErrorIds.isNotEmpty())
@@ -448,14 +456,19 @@ fun AccountLibraryScreen(
           if (!state.cloudLoading && state.cloudError == null && stories.isEmpty())
             item {
               Text(
-                if (history) "账号历史为空。" else "这个收藏夹还没有内容。",
+                if (history) "账号历史为空。" else if (state.favoriteQuery.isNotBlank())
+                  "当前分类未找到匹配的文章。" else if (state.cloudFolderId == cn.heyread.app.data.account.CY_SCOPE) "暂无插眼记录。" else "这个收藏夹还没有内容。",
                 modifier = Modifier.padding(vertical = 20.dp),
               )
             }
-          itemsIndexed(blocking.items, key = { _, story -> "${story.source}:${story.id}" }) {
+          itemsIndexed(blocking.items, key = { _, story -> story.libraryKey }) {
             index,
             story ->
-            StaggeredCard("${story.source}:${story.id}", firstBatch, animatedKeys, motion) {
+            StaggeredCard(story.libraryKey, firstBatch, animatedKeys, motion) {
+              if (story.cyRecord != null) {
+                CyRecordCard(story, story.cyRecord, noImages) { onOpen(story.copy(cyRecord = null)) }
+                return@StaggeredCard
+              }
               val displayStory =
                 when {
                   history && story.id in state.historyAuthorLoadingIds ->
@@ -464,20 +477,31 @@ fun AccountLibraryScreen(
                     story.copy(author = "作者资料暂不可用")
                   else -> story
                 }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selecting) Checkbox(
+                  checked = story.id in state.favoriteSelection,
+                  enabled = !state.favoriteBatchBusy && story.id in eligible,
+                  onCheckedChange = { toggleFavorite(story) },
+                )
+                Box(Modifier.weight(1f)) {
               HomeStoryCard(
                 story = displayStory,
                 layout = homeLayout,
                 featured = index == 0,
                 noImages = noImages,
-                onOpen = { onOpen(story) },
-                onOpenSection = onOpenSection,
-                selected = "${story.source}:${story.id}" == selectedStoryIdentity,
+                onOpen = { if (selecting) toggleFavorite(story) else if (!state.favoriteBatchBusy) onOpen(story) },
+                onOpenSection = if (selecting) null else onOpenSection,
+                selected = if (selecting) story.id in state.favoriteSelection
+                  else "${story.source}:${story.id}" == selectedStoryIdentity,
+                onManageFavorite = if (history) null else ({ toggleFavorite(story) }),
               )
+                }
+              }
             }
           }
-          if (hasMore && stories.isNotEmpty())
+          if (hasMore && (stories.isNotEmpty() || !history && !state.cloudLoading && state.cloudError == null))
             item {
-              if (state.cloudAppending)
+              if (state.cloudAppending || state.favoriteScanning && !history)
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
               else
                 TextButton(

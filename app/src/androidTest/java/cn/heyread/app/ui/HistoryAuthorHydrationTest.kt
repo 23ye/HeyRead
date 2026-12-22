@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -66,6 +68,47 @@ class HistoryAuthorHydrationTest {
       fixture.repository.clearEphemeralCookies()
       SessionStore(fixture.application).clear()
     }
+  }
+
+  @Test
+  fun cyPreservesReplyAndArticleRecords() {
+    val app = IsolatedSessionApplication(compose.activity.applicationContext)
+    SessionStore(app).save(AccountSession("pkey=synthetic-only; heybox_id=123", "123", "合成", ""))
+    val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+      when (request.url.encodedPath) {
+        "/bbs/app/profile/fav/folders" ->
+          """{"status":"ok","result":{"folders":[{"id":7,"name":"test"},{"id":8,"name":"测试"}]}}"""
+        "/bbs/app/profile/fav/folder/v2/links" ->
+          """{"status":"ok","result":{"links":[],"has_next":0}}"""
+        "/bbs/app/profile/bbs/comment/list" ->
+          """{"status":"ok","result":[{"comment_id":"71","linkid":"42","link_title":"文章","text":"留言","parent_comment":{"text":"原评论","user":{"username":"读者"}}},
+            {"comment_id":"72","linkid":"42","link_title":"文章","text":"第二条"}]}"""
+        else -> error("unexpected route")
+      }
+    })
+    val vm = AccountViewModel(app, repo)
+    viewModelStore.put("cy-test", vm)
+    fixtures.add(Fixture(app, repo, vm, AtomicInteger(), AtomicInteger()))
+    compose.waitUntil(10000) { vm.state.value.session?.userId == "123" }
+    var opened: cn.heyread.app.data.model.Story? = null
+    compose.setContent {
+      HeyReadTheme("light", motionEnabled = false) {
+        AccountLibraryScreen(state = vm.state.collectAsState().value, account = vm,
+          onLogin = {}, onOpen = { opened = it }, noImages = true, isRoot = false)
+      }
+    }
+    compose.waitUntil(10000) { vm.state.value.folders.size == 2 }
+    compose.onNodeWithText("所有收藏").assertIsDisplayed()
+    compose.onNodeWithText("CY").assertIsDisplayed().performClick()
+    compose.waitUntil(10000) { vm.state.value.cloudFavorites.size == 2 }
+    compose.onNodeWithTag("favorite-cy").assertIsSelected()
+    compose.onNodeWithText("评论 CY").assertIsDisplayed()
+    compose.onNodeWithText("读者：原评论").assertIsDisplayed()
+    compose.onNodeWithText("正文 CY").assertIsDisplayed()
+    compose.onNodeWithText("第二条").assertIsDisplayed().performClick()
+    compose.waitUntil(5000) { opened != null }
+    assertEquals("42", opened?.id)
+    assertEquals(null, opened?.cyRecord)
   }
 
   @Test

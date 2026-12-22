@@ -86,9 +86,16 @@ class SocialActionsViewModel(
         return true
     }
 
-    fun like(story: Story) {
+    fun likeIfNeeded(story: Story, onChanged: (Boolean, Int?) -> Unit = { _, _ -> }) {
+        if (mutableStates.value[key(story)]?.liked == false) like(story, onChanged)
+    }
+
+    fun like(story: Story, onChanged: (Boolean, Int?) -> Unit = { _, _ -> }) {
         if (mutableStates.value[key(story)]?.liked == null) return
-        mutate(story, "like") { old ->
+        mutate(story, "like", onSuccess = {
+            val state = mutableStates.value[key(story)]
+            state?.liked?.let { onChanged(it, state.likeCount) }
+        }) { old ->
             val target = old.liked != true
             repository.setLiked(story, target)
             old.copy(
@@ -96,6 +103,19 @@ class SocialActionsViewModel(
                 likeCount = old.likeCount?.let { (it + if (target) 1 else -1).coerceAtLeast(0) },
                 error = null,
             )
+        }
+    }
+
+    suspend fun folders() = repository.selectableFolders()
+
+    suspend fun createFolder(name: String) = repository.createFolder(name)
+
+    fun saveToFolder(story: Story, folderId: String, onChanged: () -> Unit) {
+        val user = sessionUserId ?: return
+        if (mutableStates.value[key(story)]?.favorited != false) return
+        mutate(story, "favorite", onSuccess = onChanged) { old ->
+            repository.setCloudFavorite(story, true, folderId, user)
+            old.copy(favorited = true, error = null)
         }
     }
 
