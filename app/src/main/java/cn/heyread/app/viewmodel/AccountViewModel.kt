@@ -811,6 +811,23 @@ class AccountViewModel @Inject constructor(
         }
     }
 
+    internal suspend fun loadInbox(
+        tab: cn.heyread.app.data.account.InboxTab,
+        offset: Int,
+        revision: Long,
+    ): cn.heyread.app.data.account.InboxPage {
+        val id = mutableState.value.session?.userId ?: throw kotlinx.coroutines.CancellationException()
+        if (!sessionCurrent(revision, id)) throw kotlinx.coroutines.CancellationException()
+        try {
+            val page = withContext(Dispatchers.IO) { repository.inboxPage(tab, offset) }
+            if (!sessionCurrent(revision, id)) throw kotlinx.coroutines.CancellationException()
+            return page
+        } catch (error: AccountSessionExpiredException) {
+            if (sessionCurrent(revision, id)) expireSession(revision)
+            throw error
+        }
+    }
+
     fun loadCloudHistory(page: Int = 0) {
         if (mutableState.value.folderBusy) return
         val snapshot = mutableState.value

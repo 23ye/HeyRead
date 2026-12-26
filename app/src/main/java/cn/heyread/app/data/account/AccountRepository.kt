@@ -673,6 +673,15 @@ class AccountRepository(
     writeForm("/bbs/app/profile/fav/folder/move", mapOf("enable_new_style_collect" to "1"), form)
   }
 
+  internal suspend fun inboxPage(tab: InboxTab, offset: Int): InboxPage {
+    require(offset >= 0)
+    val params = linkedMapOf("offset" to offset.toString(), "limit" to "30")
+    tab.listType?.let { params["list_type"] = it }
+    tab.messageType?.let { params["message_type"] = it }
+    val path = if (tab == InboxTab.NOTICES) "/bbs/notify/list" else "/bbs/app/user/message"
+    return parseInbox(successfulJson(path, params), tab, offset)
+  }
+
   suspend fun loadCloudHistory(page: Int): CloudListPage =
     parseCloudPage(
       successfulJson(

@@ -14,6 +14,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountSocialProtocolTest {
+    @Test
+    fun inboxReadsOnlyConfirmedRoutesAndPostIds() = runBlocking {
+        val calls = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            calls += request
+            if (request.url.encodedPath == "/bbs/notify/list")
+                """{"status":"ok","result":[{"id":1,"title":"通知","obj_id":900,"text":"公告"}]}"""
+            else
+                """{"status":"ok","result":{"messages":[{"message_id":1,"comment_a_text":"回复","user_a":{"username":"读者"},"linkid":42},{"id":2,"comment_id":123}]}}"""
+        })
+        for (tab in InboxTab.entries) {
+            val page = repo.inboxPage(tab, 30)
+            val call = calls.last()
+            assertEquals("GET", call.method)
+            assertEquals("api.xiaoheihe.cn", call.url.host)
+            assertEquals("30", call.url.queryParameter("offset"))
+            assertEquals("30", call.url.queryParameter("limit"))
+            assertEquals(tab.listType, call.url.queryParameter("list_type"))
+            assertEquals(tab.messageType, call.url.queryParameter("message_type"))
+            if (tab == InboxTab.NOTICES) {
+                assertEquals("公告", page.entries.single().text)
+                assertEquals(null, page.entries.single().linkId)
+            } else {
+                assertEquals("/bbs/app/user/message", call.url.encodedPath)
+                assertEquals("42", page.entries.first().linkId)
+                assertEquals("读者", page.entries.first().sender)
+                assertEquals(null, page.entries.last().linkId)
+            }
+            assertEquals(null, page.nextOffset)
+        }
+        assertEquals(5, calls.size)
+    }
+
     private val story =
         Story(
             id = "post-42",

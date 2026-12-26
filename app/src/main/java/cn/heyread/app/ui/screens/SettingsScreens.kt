@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
@@ -128,6 +129,7 @@ fun MineSettingsContent(
   onLogout: () -> Unit,
   onOpenFavorites: () -> Unit,
   onAccountHistory: () -> Unit,
+  onMessages: () -> Unit = {},
   onThemeChange: (String) -> Unit,
   onHomeLayoutChange: (HomeLayout) -> Unit,
   onAccentChange: (String) -> Unit,
@@ -183,6 +185,7 @@ fun MineSettingsContent(
             onLogout = onLogout,
             onOpenFavorites = onOpenFavorites,
             onAccountHistory = onAccountHistory,
+            onMessages = onMessages,
             onOpenOwnProfile = onOpenOwnProfile,
             selectedCategory = selectedCategory,
             onCategory = { selected ->
@@ -235,6 +238,7 @@ fun SettingsOverviewScreen(
   onLogout: () -> Unit,
   onOpenFavorites: () -> Unit,
   onAccountHistory: () -> Unit,
+  onMessages: () -> Unit = {},
   onCategory: (SettingsCategory) -> Unit,
   onOpenOwnProfile: () -> Unit = {},
   selectedCategory: SettingsCategory? = null,
@@ -266,6 +270,14 @@ fun SettingsOverviewScreen(
           subtitle = if (account.session != null) "小黑盒账号记录" else "登录后查看账号历史",
           tag = "settings-account-history",
           onClick = onAccountHistory,
+        )
+        GroupDivider()
+        SettingsRow(
+          icon = { Icon(Icons.Filled.Notifications, null) },
+          title = "我的消息",
+          subtitle = "评论、赞与奖励、提及、关注和系统通知",
+          tag = "settings-account-messages",
+          onClick = onMessages,
         )
       }
     }

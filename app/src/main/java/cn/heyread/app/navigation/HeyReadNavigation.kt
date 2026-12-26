@@ -470,6 +470,30 @@ fun HeyReadNavigation(vm: AppViewModel) {
         )
       }
     }
+    composable("messages") { entry ->
+      val isCurrentPage =
+        nav.currentBackStackEntryAsState().value?.id == entry.id &&
+          (!hostIsRoot || LocalPaneContentActive.current)
+      SharedMotionPage(
+        this@composable,
+        entry.id,
+        entry.id,
+        route = entry.destination.route,
+        currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route,
+        previousRoute = nav.previousBackStackEntry?.destination?.route,
+        isCurrentPage = isCurrentPage,
+        motionEnabled = motionEnabled,
+        isRtl = isRtl,
+      ) {
+        cn.heyread.app.ui.screens.InboxScreen(
+          state = account, active = isCurrentPage,
+          load = accountViewModel::loadInbox,
+          onLogin = { nav.navigate("login") },
+          onBack = { nav.popBackStack() },
+          onOpen = { story -> openStoryInDetailPane(story, entry.id, hostNav !== rootNav) },
+        )
+      }
+    }
     composable("account-history") { entry ->
       val isCurrentPage =
         nav.currentBackStackEntryAsState().value?.id == entry.id &&
@@ -1169,6 +1193,7 @@ fun HeyReadNavigation(vm: AppViewModel) {
                           onLogin = { nav.navigate("login") },
                           onOpenFavorites = ::openAccountFavorites,
                           onOpenOwnProfile = ::openAccountOwnProfile,
+                          onMessages = { nav.navigate("messages") { launchSingleTop = true } },
                           onAccountHistory = { nav.navigate("account-history") },
                           onOpenSettingsCategory = ::openSettingsCategory,
                           selectedSettingsCategory =
