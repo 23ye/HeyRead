@@ -118,10 +118,23 @@ class SearchViewModel @Inject constructor(
         if (initialQuery.isNotBlank()) submit(initialQuery)
     }
 
-    fun setQuery(value: String) {
+    fun availableScopes(): List<SearchScope> {
+        val current = mutableState.value
+        return (listOf(SearchScope.GLOBAL, initialScope, current.scope) + current.history.map { it.scope })
+            .filter { it.isValid }.distinctBy { it.type to it.id }
+    }
+
+    fun changeScope(scope: SearchScope) {
+        if (scope !in availableScopes()) return
+        updateDraft(mutableState.value.query, scope)
+    }
+
+    fun setQuery(value: String) = updateDraft(value, mutableState.value.scope)
+
+    private fun updateDraft(value: String, scope: SearchScope) {
         val current = mutableState.value
         val clean = value.take(120)
-        if (clean == current.query) return
+        if (clean == current.query && scope == current.scope) return
         generation++
         requestJob?.cancel()
         pending = null
@@ -130,6 +143,7 @@ class SearchViewModel @Inject constructor(
         rawIds.clear()
         mutableState.value =
             current.copy(
+                scope = scope,
                 query = clean,
                 submittedQuery = "",
                 items = emptyList(),

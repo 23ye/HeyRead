@@ -283,7 +283,7 @@ fun ContentBlockingSettings(
     }
     ui.contentBlockingMessage?.let { Text(it, Modifier.testTag("content-blocking-message")) }
 
-    HorizontalDivider()
+    if (!cn.heyread.app.ui.theme.LocalMiuix.current) HorizontalDivider()
     Row(
       Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -460,7 +460,7 @@ private fun RuleRow(
         Text("删除")
       }
     }
-    HorizontalDivider()
+    if (!cn.heyread.app.ui.theme.LocalMiuix.current) HorizontalDivider()
   }
 }
 

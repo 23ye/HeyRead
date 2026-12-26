@@ -5,7 +5,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import cn.heyread.app.ui.theme.LocalMiuix
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,7 +91,7 @@ fun MotionAlertDialog(
   LaunchedEffect(visible) { if (visible) handled = false }
   if (!motionEnabled) {
     if (visible) {
-      AlertDialog(
+      ReaderDialog(
           modifier = modifier.testTag("motion-alert-dialog"),
           onDismissRequest = {
             if (!handled) {
@@ -114,7 +118,7 @@ fun MotionAlertDialog(
                   }
                 },
             ) {
-              Text(confirmLabel)
+              Text(confirmLabel, color = if (LocalMiuix.current && confirmEnabled && confirmLabel in listOf("删除", "清空", "确认删除", "确认清空")) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
             }
           },
           dismissButton = {
@@ -162,7 +166,7 @@ fun MotionAlertDialog(
         if (shown) 1f else 0f
       }
   if (transition.currentState || transition.targetState) {
-    AlertDialog(
+    ReaderDialog(
         modifier =
             modifier
                 .graphicsLayer {
@@ -199,7 +203,7 @@ fun MotionAlertDialog(
                 }
               },
           ) {
-            Text(confirmLabel)
+            Text(confirmLabel, color = if (LocalMiuix.current && confirmEnabled && confirmLabel in listOf("删除", "清空", "确认删除", "确认清空")) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
           }
         },
         dismissButton = {
@@ -217,5 +221,53 @@ fun MotionAlertDialog(
           }
         },
     )
+  }
+}
+
+
+@Composable
+internal fun ReaderDialog(
+  onDismissRequest: () -> Unit,
+  title: @Composable () -> Unit,
+  text: @Composable () -> Unit,
+  confirmButton: @Composable () -> Unit,
+  dismissButton: (@Composable () -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  if (!LocalMiuix.current) {
+    AlertDialog(onDismissRequest = onDismissRequest, title = title, text = text,
+      confirmButton = confirmButton, dismissButton = dismissButton, modifier = modifier)
+    return
+  }
+  androidx.compose.ui.window.Dialog(onDismissRequest = onDismissRequest) {
+    androidx.compose.material3.Surface(
+      modifier = modifier.fillMaxWidth(),
+      shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+      Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        androidx.compose.material3.ProvideTextStyle(MaterialTheme.typography.titleLarge, title)
+        Box(Modifier.weight(1f, fill = false)) {
+          androidx.compose.material3.ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          if (dismissButton != null) {
+            DialogAction(Modifier.weight(1f), false, dismissButton)
+          }
+          DialogAction(Modifier.weight(1f), true, confirmButton)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DialogAction(modifier: Modifier, primary: Boolean, content: @Composable () -> Unit) {
+  androidx.compose.material3.Surface(
+    modifier = modifier, shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    color = if (primary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+  ) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), propagateMinConstraints = true, contentAlignment = Alignment.Center) { content() }
   }
 }

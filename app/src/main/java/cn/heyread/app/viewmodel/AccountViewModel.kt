@@ -56,7 +56,13 @@ internal fun AccountUiState.withArticleSocial(
     )))
 }
 
-internal fun Story.canManageFavorite() = source == Source.HEYBOX && id.matches(Regex("[1-9][0-9]*"))
+internal fun Story.managementId(cy: Boolean): String? {
+    if (source != Source.HEYBOX || cy != (cyRecord != null)) return null
+    val key = if (cy) cyRecord?.commentId else id
+    return key?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
+}
+
+internal fun Story.canManageFavorite() = managementId(false) != null
 
 internal fun Story.matchesFavorite(query: String) = query.isBlank() ||
     title.contains(query, ignoreCase = true) || excerpt.contains(query, ignoreCase = true) ||
@@ -93,6 +99,7 @@ data class AccountUiState(
     val favoriteScanning: Boolean = false,
     val favoriteSelection: Set<String> = emptySet(),
     val favoriteBatchBusy: Boolean = false,
+    val folderBusy: Boolean = false,
     val favoriteNotice: String? = null,
     val favoritesPage: Int = 0,
     val historyPage: Int = 0,
@@ -536,7 +543,7 @@ class AccountViewModel @Inject constructor(
 
     fun searchFavorites(query: String, readAll: Boolean = false) {
         val current = mutableState.value
-        if (current.favoriteBatchBusy || current.favoriteSelection.isNotEmpty()) return
+        if (current.folderBusy || current.favoriteBatchBusy || current.favoriteSelection.isNotEmpty()) return
         mutableState.value = current.copy(
             favoriteQuery = query.trim().take(120), cloudFavorites = emptyList(),
             favoriteOffset = 0, favoritesPage = 0, favoritesHasMore = true, favoriteNotice = null,
@@ -560,7 +567,7 @@ class AccountViewModel @Inject constructor(
                            readAll: Boolean = false) {
         val snapshot = mutableState.value
         val session = snapshot.session ?: return
-        if (snapshot.favoriteBatchBusy || snapshot.favoriteSelection.isNotEmpty()) return
+        if (snapshot.folderBusy || snapshot.favoriteBatchBusy || snapshot.favoriteSelection.isNotEmpty()) return
         val scan = readAll || snapshot.favoriteQuery.isNotEmpty()
         val request = ++cloudGeneration
         cloudJob?.cancel()
@@ -805,6 +812,7 @@ class AccountViewModel @Inject constructor(
     }
 
     fun loadCloudHistory(page: Int = 0) {
+        if (mutableState.value.folderBusy) return
         val snapshot = mutableState.value
         val session = snapshot.session ?: return
         val request = ++cloudGeneration
@@ -862,19 +870,65 @@ class AccountViewModel @Inject constructor(
             }
     }
 
+    fun updateFolder(folder: CloudFolder?, name: String?) {
+        val start = mutableState.value
+        val session = start.session ?: return
+        if (start.cloudMode != "favorites" || start.folderBusy || start.favoriteBatchBusy ||
+            start.favoriteScanning || start.favoriteSelection.isNotEmpty()) return
+        if (folder != null && (folder.isDefault || folder !in start.folders)) return
+        val title = name?.trim()
+        if (title != null && title.isBlank() || folder == null && title == null) return
+        val request = ++cloudGeneration
+        cloudJob?.cancel()
+        mutableState.value = start.copy(folderBusy = true, favoriteNotice = "正在更新收藏夹…",
+            cloudLoading = false, cloudRefreshing = false, cloudAppending = false)
+        launchPrivate {
+            try {
+                val folders = when {
+                    folder == null -> {
+                        val created = repository.createFolder(requireNotNull(title))
+                        (start.folders + created).distinctBy { it.id }
+                    }
+                    title == null -> {
+                        repository.deleteFolder(folder)
+                        start.folders.filterNot { it.id == folder.id }
+                    }
+                    else -> {
+                        repository.renameFolder(folder, title)
+                        start.folders.map { if (it.id == folder.id) it.copy(name = title) else it }
+                    }
+                }
+                if (request != cloudGeneration || !sessionCurrent(start.revision, session.userId)) return@launchPrivate
+                mutableState.value = mutableState.value.copy(folderBusy = false, folders = folders,
+                    favoriteNotice = when { folder == null -> "已新增收藏夹"; title == null -> "已删除收藏夹"; else -> "已修改名称" })
+                if (title == null && folder?.id == start.cloudFolderId) selectAllCloudFavorites()
+                else if (start.cloudLoading) loadCloudFavorites()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (request != cloudGeneration || !sessionCurrent(start.revision, session.userId)) return@launchPrivate
+                if (error is AccountSessionExpiredException) expireSession(start.revision)
+                else mutableState.value = mutableState.value.copy(folderBusy = false,
+                    favoriteNotice = "收藏夹更新未确认，请刷新核实。" + safeAccountError(error))
+            }
+        }
+    }
+
     fun setFavoriteSelection(ids: Set<String>) {
         val now = mutableState.value
-        if (now.cloudFolderId == CY_SCOPE || now.favoriteBatchBusy || now.cloudMode != "favorites" || now.favoriteScanning) return
-        val available = now.cloudFavorites.filter { it.canManageFavorite() }.map { it.id }.toSet()
+        if (now.folderBusy || now.favoriteBatchBusy || now.cloudMode != "favorites" || now.favoriteScanning) return
+        val available = now.cloudFavorites.mapNotNull { it.managementId(now.cloudFolderId == CY_SCOPE) }.toSet()
         mutableState.value = now.copy(favoriteSelection = ids.intersect(available), favoriteNotice = null)
     }
 
     fun manageFavorites(target: CloudFolder?) {
         val start = mutableState.value
         val session = start.session ?: return
-        if (start.cloudFolderId == CY_SCOPE || start.cloudMode != "favorites" || start.favoriteBatchBusy || start.favoriteScanning) return
+        val cy = start.cloudFolderId == CY_SCOPE
+        if (start.folderBusy || (cy && target != null) || start.cloudMode != "favorites" || start.favoriteBatchBusy || start.favoriteScanning) return
         if (target != null && (target !in start.folders || target.id == start.cloudFolderId)) return
-        val rows = start.cloudFavorites.filter { it.id in start.favoriteSelection && it.canManageFavorite() }
+        val rows = start.cloudFavorites.mapNotNull { story ->
+            story.managementId(cy)?.takeIf { it in start.favoriteSelection }?.let { it to story }
+        }.distinctBy { it.first }
         if (rows.isEmpty() || rows.size != start.favoriteSelection.size) return
         cloudGeneration++
         cloudJob?.cancel()
@@ -883,24 +937,25 @@ class AccountViewModel @Inject constructor(
         launchPrivate {
             var done = 0
             try {
-                for (story in rows) {
+                for ((selectionId, story) in rows) {
                     if (!sessionCurrent(start.revision, session.userId)) return@launchPrivate
-                    if (target == null) repository.setCloudFavorite(story, false)
+                    if (cy) repository.cancelCy(selectionId)
+                    else if (target == null) repository.setCloudFavorite(story, false)
                     else repository.moveFavorite(story, target.id)
                     if (!sessionCurrent(start.revision, session.userId)) return@launchPrivate
-                    if (target == null) noteCloudFavorite(story, false)
+                    if (!cy && target == null) noteCloudFavorite(story, false)
                     done++
                     val now = mutableState.value
                     val remove = target == null || start.cloudFolderId != null
                     mutableState.value = now.copy(
-                        cloudFavorites = if (remove) now.cloudFavorites.filterNot { it.id == story.id } else now.cloudFavorites,
+                        cloudFavorites = if (remove) now.cloudFavorites.filterNot { it.managementId(cy) == selectionId } else now.cloudFavorites,
                         favoriteOffset = (now.favoriteOffset - if (remove) 1 else 0).coerceAtLeast(0),
-                        favoriteSelection = now.favoriteSelection - story.id,
+                        favoriteSelection = now.favoriteSelection - selectionId,
                         favoriteNotice = "正在处理 " + done + " / " + rows.size,
                     )
                 }
                 mutableState.value = mutableState.value.copy(favoriteBatchBusy = false,
-                    favoriteNotice = if (target == null) "已取消收藏 " + done + " 篇" else "已移动 " + done + " 篇至「" + target.name + "」")
+                    favoriteNotice = if (cy) "已取消 $done 条 CY" else if (target == null) "已取消收藏 " + done + " 篇" else "已移动 " + done + " 篇至「" + target.name + "」")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 if (!sessionCurrent(start.revision, session.userId)) return@launchPrivate
@@ -912,7 +967,7 @@ class AccountViewModel @Inject constructor(
     }
 
     fun selectCloudFolder(folder: CloudFolder) {
-        if (mutableState.value.favoriteBatchBusy) return
+        if (mutableState.value.favoriteBatchBusy || mutableState.value.folderBusy) return
         mutableState.value =
             mutableState.value.copy(
                 cloudFolderId = folder.id,
@@ -925,7 +980,7 @@ class AccountViewModel @Inject constructor(
     }
 
     fun selectAllCloudFavorites() {
-        if (mutableState.value.favoriteBatchBusy) return
+        if (mutableState.value.favoriteBatchBusy || mutableState.value.folderBusy) return
         mutableState.value =
             mutableState.value.copy(
                 cloudFolderId = null,

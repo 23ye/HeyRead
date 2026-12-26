@@ -690,7 +690,7 @@ class AccountRepository(
       .getJSONObject("result").getJSONArray("folders")
     return List(folders.length()) { index ->
       val folder = folders.getJSONObject(index)
-      CloudFolder(folder.get("id").toString(), folder.getString("name"))
+      CloudFolder(folder.get("id").toString(), folder.getString("name"), folder.optString("is_default") in setOf("1", "true"))
     }.filter { it.id.matches(Regex("[1-9][0-9]*")) }.distinctBy { it.id }
   }
 
@@ -698,7 +698,25 @@ class AccountRepository(
     require(name.isNotBlank())
     val folder = write("/bbs/app/profile/fav/folder/add", mapOf("name" to name))
       .getJSONObject("result").getJSONObject("folder")
-    return CloudFolder(folder.get("id").toString(), name)
+    val id = folder.get("id").toString()
+    require(id.matches(Regex("[1-9][0-9]*")))
+    return CloudFolder(id, folder.optString("name").ifBlank { name })
+  }
+
+  suspend fun renameFolder(folder: CloudFolder, name: String) {
+    require(!folder.isDefault && folder.id.matches(Regex("[1-9][0-9]*")) && name.isNotBlank())
+    write("/bbs/app/profile/fav/folder/edit", mapOf("folder_id" to folder.id, "name" to name))
+  }
+
+  suspend fun deleteFolder(folder: CloudFolder) {
+    require(!folder.isDefault && folder.id.matches(Regex("[1-9][0-9]*")))
+    writeForm("/bbs/app/profile/fav/folder/del", mapOf("enable_new_style_collect" to "1"),
+      FormBody.Builder().add("folder_id", folder.id).build())
+  }
+
+  suspend fun cancelCy(commentId: String) {
+    require(commentId.matches(Regex("[1-9][0-9]*")))
+    write("/bbs/app/comment/cy/operation", mapOf("comment_id" to commentId, "op" to "0"))
   }
 
   suspend fun setCloudFavorite(story: Story, saved: Boolean, folderId: String? = null, userId: String? = null) {

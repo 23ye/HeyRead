@@ -99,7 +99,7 @@ fun SteamGameSearchSection(
         fontWeight = FontWeight.Bold,
       )
       BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = maxWidth < 300.dp
+        val compact = maxWidth < 300.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
         if (compact) {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SteamGameSearchInput(
@@ -243,10 +243,16 @@ private fun SteamGameSearchInput(
         .onFocusChanged { onFocusChanged(it.isFocused) }
         .testTag("steam-game-search-query"),
     singleLine = true,
-    placeholder = { Text("输入游戏名或AppID") },
+    textStyle = MaterialTheme.typography.bodyMedium,
+    shape = if (cn.heyread.app.ui.theme.LocalMiuix.current) RoundedCornerShape(16.dp)
+      else androidx.compose.material3.OutlinedTextFieldDefaults.shape,
+    placeholder = {
+      Text("游戏名或 AppID", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.bodyMedium)
+    },
     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-    trailingIcon = {
-      if (query.isNotEmpty()) {
+    trailingIcon = if (query.isBlank()) null else {
+      {
         IconButton(
           onClick = onClear,
           enabled = enabled,

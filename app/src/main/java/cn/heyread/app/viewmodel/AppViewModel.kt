@@ -67,6 +67,10 @@ data class UiState(
   val historyBusy: Boolean = false,
   val error: String? = null,
   val theme: String = "system",
+  val miuixMonet: Boolean = false,
+  val miuixHaptics: Boolean = true,
+  val miuixGlass: Boolean = true,
+  val miuix: Boolean = false,
   val accent: String = "classic",
   val startupAppearanceReady: Boolean = false,
   val startupAppearanceNotice: String? = null,
@@ -123,6 +127,10 @@ class AppViewModel @Inject constructor(
       },
     )
   val state = _state.asStateFlow()
+  private var monetGeneration = 0L
+  private var hapticsGeneration = 0L
+  private var glassGeneration = 0L
+  private var styleGeneration = 0L
   private var accentWriteGeneration = 0L
   private var themeWriteGeneration = 0L
   private var noImagesWriteGeneration = 0L
@@ -158,6 +166,10 @@ class AppViewModel @Inject constructor(
     val initialContentBlockingGeneration = contentBlockingWriteGeneration
     val initialThemeWriteGeneration = themeWriteGeneration
     val initialNoImagesWriteGeneration = noImagesWriteGeneration
+    val initialMonet = monetGeneration
+    val initialHaptics = hapticsGeneration
+    val initialGlass = glassGeneration
+    val initialStyle = styleGeneration
     val initialAccentWriteGeneration = accentWriteGeneration
     val initialMotionWriteGeneration = motionWriteGeneration
     val initialFontSelectionGeneration = fontSelectionGeneration
@@ -269,6 +281,10 @@ class AppViewModel @Inject constructor(
             if (themeWriteGeneration == initialThemeWriteGeneration)
               appearance?.theme?.takeIf { it in VALID_THEMES } ?: "system"
             else current.theme,
+          miuixMonet = if (monetGeneration == initialMonet) appearance?.miuixMonet ?: false else current.miuixMonet,
+          miuixHaptics = if (hapticsGeneration == initialHaptics) appearance?.miuixHaptics ?: true else current.miuixHaptics,
+          miuixGlass = if (glassGeneration == initialGlass) appearance?.miuixGlass ?: true else current.miuixGlass,
+          miuix = if (styleGeneration == initialStyle) appearance?.miuix ?: false else current.miuix,
           accent =
             if (accentWriteGeneration == initialAccentWriteGeneration)
               appearance?.accent?.takeIf { it in VALID_ACCENTS } ?: "classic"
@@ -694,6 +710,70 @@ class AppViewModel @Inject constructor(
     _state.value =
       _state.value.copy(theme = theme, noImages = noImages, gateway = gateway, error = null)
     viewModelScope.launch { store.saveSettings(theme, noImages, gateway) }
+  }
+
+  fun setMiuixMonet(value: Boolean) {
+    if (value == _state.value.miuixMonet) return
+    val generation = ++monetGeneration
+    _state.value = _state.value.copy(miuixMonet = value, settingsNotice = null)
+    viewModelScope.launch {
+      try {
+        store.setMiuixMonet(value)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        if (generation == monetGeneration)
+          _state.value = _state.value.copy(settingsNotice = "Miuix 主题色保存失败，重启后可能恢复原设置。")
+      }
+    }
+  }
+
+  fun setMiuixHaptics(value: Boolean) {
+    if (value == _state.value.miuixHaptics) return
+    val generation = ++hapticsGeneration
+    _state.value = _state.value.copy(miuixHaptics = value, settingsNotice = null)
+    viewModelScope.launch {
+      try {
+        store.setMiuixHaptics(value)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        if (generation == hapticsGeneration)
+          _state.value = _state.value.copy(settingsNotice = "Miuix 触觉反馈保存失败，重启后可能恢复原设置。")
+      }
+    }
+  }
+
+  fun setMiuixGlass(value: Boolean) {
+    if (value == _state.value.miuixGlass) return
+    val generation = ++glassGeneration
+    _state.value = _state.value.copy(miuixGlass = value, settingsNotice = null)
+    viewModelScope.launch {
+      try {
+        store.setMiuixGlass(value)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        if (generation == glassGeneration)
+          _state.value = _state.value.copy(settingsNotice = "Miuix 玻璃效果保存失败，重启后可能恢复原设置。")
+      }
+    }
+  }
+
+  fun setMiuix(value: Boolean) {
+    if (value == _state.value.miuix) return
+    val generation = ++styleGeneration
+    _state.value = _state.value.copy(miuix = value, settingsNotice = null)
+    viewModelScope.launch {
+      try {
+        store.setMiuix(value)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        if (generation == styleGeneration)
+          _state.value = _state.value.copy(settingsNotice = "界面风格保存失败，重启后可能恢复原设置。")
+      }
+    }
   }
 
   fun setAccent(value: String) {

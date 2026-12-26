@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -31,9 +32,14 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -95,7 +101,10 @@ import cn.heyread.app.ui.components.scaledListSpacing
 import cn.heyread.app.ui.components.splitReaderParagraphs
 import cn.heyread.app.ui.components.toComposeFontFamily
 import cn.heyread.app.ui.motion.HomeLayoutPaginationGate
+import cn.heyread.app.ui.theme.featuredTitle
+import androidx.compose.ui.semantics.selected
 import cn.heyread.app.ui.motion.LocalMotionEnabled
+import cn.heyread.app.ui.theme.LocalMiuix
 import cn.heyread.app.ui.motion.LocalSharedCoverCoordinator
 import cn.heyread.app.ui.motion.LocalSharedCoverEntryId
 import cn.heyread.app.ui.motion.LocalSharedCoverIsDetail
@@ -277,7 +286,8 @@ fun FeedScreen(
       .background(MaterialTheme.colorScheme.background)
       .pageInputGate(isCurrentPage),
     topBar = {
-      PageTopBar(if (games) "游戏" else "发现", isRoot = true, onBack = {}) {
+      val scrolled by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+      PageTopBar(if (games) "游戏" else "发现", isRoot = true, onBack = {}, scrolled = scrolled) {
         IconButton(onClick = { if (games) focusSteamSearch() else onSearch() }) {
           Icon(Icons.Filled.Search, if (games) "搜索 Steam 游戏" else "搜索内容")
         }
@@ -285,27 +295,21 @@ fun FeedScreen(
     },
   ) { topOverlayHeight ->
     val pullState = rememberPullToRefreshState()
-    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+    ReaderRefreshBox(
       isRefreshing = feed.refreshing,
       state = pullState,
-      indicator = {
-        PullToRefreshDefaults.Indicator(
-          state = pullState,
-          isRefreshing = feed.refreshing,
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-        )
-      },
+      failed = feed.error != null, topInset = topOverlayHeight,
       onRefresh = refreshFeed,
       modifier = Modifier.weight(1f),
     ) {
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("feed-story-list"),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topOverlayHeight + 20.dp, bottom = 20.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         item {
-          Text(if (games) "游戏的另一面" else "今天，读点游戏故事", fontSize = 27.sp, fontWeight = FontWeight.Bold)
+          Text(if (games) "游戏的另一面" else "今天，读点游戏故事", fontSize = if (LocalMiuix.current) 18.sp else 27.sp, fontWeight = if (LocalMiuix.current) FontWeight.SemiBold else FontWeight.Bold)
           Text(
             if (games) "精选游戏与官方社区公告" else "把值得读的游戏故事，慢慢读完。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -579,6 +583,19 @@ private fun FeaturedStory(
 }
 
 @Composable
+private fun Modifier.selectionMark(active: Boolean): Modifier {
+  if (!active) return this
+  val ink = MaterialTheme.colorScheme.onPrimaryContainer
+  return drawWithContent {
+    drawContent()
+    val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 5.dp.toPx() else size.width - 5.dp.toPx()
+    val half = minOf(18.dp.toPx(), size.height / 4)
+    val y = size.height / 2
+    drawLine(ink, Offset(x, y - half), Offset(x, y + half), 4.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+  }
+}
+
+@Composable
 internal fun HomeStoryCard(
   story: Story,
   layout: HomeLayout,
@@ -588,32 +605,69 @@ internal fun HomeStoryCard(
   onOpenSection: ((ArticleLabel) -> Unit)? = null,
   selected: Boolean = false,
   onManageFavorite: (() -> Unit)? = null,
+  favoriteChecked: Boolean? = null,
+  favoriteEnabled: Boolean = true,
 ) {
   val onBlockLongClick = onManageFavorite ?: rememberStoryCardBlockingLongClick(story)
   val hasCover = !noImages && !story.image.isNullOrBlank()
-  val shape = RoundedCornerShape(20.dp)
-  val cardModifier = Modifier.fillMaxWidth()
-  val clickableCard = Modifier.fillMaxWidth().testTag("home-card-${layout.name}-${story.id}")
+  val miuix = cn.heyread.app.ui.theme.LocalMiuix.current
+  val shape = if (miuix) MaterialTheme.shapes.medium else RoundedCornerShape(if (layout == HomeLayout.C || (layout == HomeLayout.A && featured)) 20.dp else 16.dp)
+  val colors = MaterialTheme.colorScheme
+  // Some dynamic palettes have almost identical background and low container tones.
+  val cardColor =
+    if (selected) colors.primaryContainer
+    else if (miuix) colors.surfaceContainerLow
+    else {
+      val amount = if (colors.background.luminance() < 0.5f) 0.13f else 0.09f
+      colors.onSurface.copy(alpha = amount).compositeOver(colors.background)
+    }
+  val selectedBorder = if (selected && favoriteChecked == null) BorderStroke(1.dp, colors.primary) else null
+  val inset = if (miuix) 16.dp else 12.dp
+  val cardModifier = Modifier.fillMaxWidth().selectionMark(selected && favoriteChecked == null)
+  val clickableCard =
+    Modifier.fillMaxWidth().testTag("home-card-${layout.name}-${story.id}").semantics {
+      this.selected = selected
+    }
+
+  val metadata: @Composable () -> Unit = {
+    if (onManageFavorite == null) {
+      StoryMetadataRow(story, noImages, onOpenSection)
+    } else {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        StoryMetadataRow(story, noImages, onOpenSection, Modifier.weight(1f))
+        // Keep the same line width before, during and after multi-selection.
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+          if (favoriteChecked != null) {
+            FavoriteCheckbox(
+              checked = favoriteChecked,
+              enabled = favoriteEnabled,
+              onCheckedChange = { onManageFavorite() },
+              modifier = Modifier.testTag("favorite-check-${story.id}").semantics {
+                contentDescription = "选择${story.title}"
+              },
+            )
+          }
+        }
+      }
+    }
+  }
   when (layout) {
     HomeLayout.A ->
       Surface(
         modifier = cardModifier,
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 2.dp,
-        border =
-          BorderStroke(
-            if (selected) 2.dp else 0.8.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
-          ),
+        color = cardColor,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
+        border = selectedBorder,
       ) {
         PressScaleColumn(
-          modifier = clickableCard.padding(start = 12.dp, top = 3.dp, end = 12.dp, bottom = 8.dp),
+          modifier = clickableCard.padding(start = inset, top = 3.dp, end = inset, bottom = if (miuix) 14.dp else 8.dp),
           onClick = { onOpen(story) },
           onLongClick = onBlockLongClick,
+          scaleOnPress = onManageFavorite == null,
+          longClickLabel = if (onManageFavorite == null) "屏蔽内容" else "选择收藏",
         ) {
-          StoryMetadataRow(story, noImages, onOpenSection)
+          metadata()
           if (featured && hasCover)
             Cover(
               story,
@@ -662,21 +716,20 @@ internal fun HomeStoryCard(
     HomeLayout.B ->
       Surface(
         modifier = cardModifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border =
-          BorderStroke(
-            if (selected) 2.dp else 1.2.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-          ),
+        shape = shape,
+        color = cardColor,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
+        border = selectedBorder,
       ) {
         PressScaleColumn(
-          modifier = clickableCard.padding(start = 12.dp, top = 3.dp, end = 12.dp, bottom = 8.dp),
+          modifier = clickableCard.padding(start = inset, top = 3.dp, end = inset, bottom = if (miuix) 14.dp else 8.dp),
           onClick = { onOpen(story) },
           onLongClick = onBlockLongClick,
+          scaleOnPress = onManageFavorite == null,
+          longClickLabel = if (onManageFavorite == null) "屏蔽内容" else "选择收藏",
         ) {
-          StoryMetadataRow(story, noImages, onOpenSection)
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          metadata()
+          if (!miuix) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
           BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)) {
             // The card adds 12 dp horizontal padding on each side (300 - 24).
             if (maxWidth < 276.dp) {
@@ -713,18 +766,16 @@ internal fun HomeStoryCard(
       Surface(
         modifier = cardModifier,
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border =
-          BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
-          ),
+        color = cardColor,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
+        border = selectedBorder,
       ) {
         PressScaleColumn(
           modifier = clickableCard,
           onClick = { onOpen(story) },
           onLongClick = onBlockLongClick,
+          scaleOnPress = onManageFavorite == null,
+          longClickLabel = if (onManageFavorite == null) "屏蔽内容" else "选择收藏",
         ) {
           if (hasCover)
             Cover(
@@ -735,10 +786,10 @@ internal fun HomeStoryCard(
                 .testTag("home-cover-${story.id}"),
               story.source != Source.HEYBOX,
             )
-          Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+          Column(Modifier.fillMaxWidth().padding(horizontal = if (miuix) 16.dp else 14.dp, vertical = if (miuix) 10.dp else 6.dp)) {
             HomeStoryText(story, largeTitle = true)
             Spacer(Modifier.height(4.dp))
-            StoryMetadataRow(story, noImages, onOpenSection)
+            metadata()
           }
         }
       }
@@ -751,23 +802,29 @@ private fun HomeStoryText(
   modifier: Modifier = Modifier,
   largeTitle: Boolean = false,
 ) {
+  val miuix = LocalMiuix.current
   Column(modifier.fillMaxWidth()) {
     Text(
       story.title,
-      fontWeight = FontWeight.SemiBold,
-      fontSize = if (largeTitle) 20.sp else 17.sp,
-      lineHeight = if (largeTitle) 27.sp else 23.sp,
+      style = when {
+        miuix -> MaterialTheme.typography.titleMedium.copy(
+          fontSize = if (largeTitle) 19.sp else 17.sp,
+          lineHeight = if (largeTitle) 27.sp else 24.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+        largeTitle -> MaterialTheme.typography.featuredTitle
+        else -> MaterialTheme.typography.titleMedium
+      },
       maxLines = 3,
       overflow = TextOverflow.Ellipsis,
     )
     if (story.excerpt.isNotBlank()) {
-      Spacer(Modifier.height(3.dp))
+      Spacer(Modifier.height(if (miuix) 6.dp else 3.dp))
       Text(
         story.excerpt,
         maxLines = 3,
         overflow = TextOverflow.Ellipsis,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
@@ -788,9 +845,12 @@ fun StoryRow(
       Modifier.fillMaxWidth()
         .then(
           if (selected)
-            Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+            Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp))
+              .selectionMark(true)
           else Modifier
         )
+        .semantics { this.selected = selected }
+        .padding(horizontal = 10.dp)
         .testTag(
           if (selected) "story-row-selected-${s.source}-${s.id}"
           else "story-row-${s.source}-${s.id}"
@@ -915,14 +975,16 @@ internal fun Cover(
   Box(
     modifier
       .then(sharedModifier)
-      .clip(RoundedCornerShape(18.dp))
+      .clip(if (LocalMiuix.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp))
       .background(
         if (!noImages && imageState is AsyncImagePainter.State.Success) Color.Transparent
-        else Color(0xFF272E39)
+        else if (!noImages && imageState is AsyncImagePainter.State.Error)
+          MaterialTheme.colorScheme.errorContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh
       ),
     contentAlignment = Alignment.BottomStart,
   ) {
-    if (!noImages && s.image != null)
+    if (!noImages && !s.image.isNullOrBlank())
       AnimatedImage(
         model =
           remember(s.image, retry) {
@@ -944,7 +1006,10 @@ internal fun Cover(
         fontWeight = FontWeight.Bold,
       )
     if (!noImages && imageState is AsyncImagePainter.State.Error)
-      IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+      FilledTonalIconButton(
+        onClick = { imageState = null; retry++ },
+        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(48.dp),
+      ) {
         Icon(Icons.Default.Refresh, contentDescription = "重新加载封面")
       }
   }
@@ -1210,12 +1275,16 @@ fun SearchScreen(
     LocalSharedCoverCoordinator.current,
   )
   val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+  val searchFocus = LocalFocusManager.current
+  var editing by remember { mutableStateOf(false) }
+  var showScopes by remember { mutableStateOf(false) }
   var confirmClear by remember { mutableStateOf(false) }
   val openShared = cn.heyread.app.navigation.LocalOpenSharedLink.current
   var candidate by remember { mutableStateOf<String?>(null) }
   fun submitInput() {
     val link = candidate ?: cn.heyread.app.navigation.firstSharedLink(state.query)
     candidate = null
+    searchFocus.clearFocus()
     keyboard?.hide()
     if (link != null) {
       vm.setQuery("")
@@ -1324,6 +1393,11 @@ fun SearchScreen(
       .pageInputGate(isCurrentPage),
     topBar = {
       PageTopBar("搜索", isRoot = false, onBack = onBack) {
+        if (LocalMiuix.current && editing) TextButton(onClick = {
+          candidate = null
+          searchFocus.clearFocus()
+          keyboard?.hide()
+        }) { Text("取消") }
         if (state.captchaRequired) {
           TextButton(
             onClick = vm::openCaptchaDialog,
@@ -1337,16 +1411,10 @@ fun SearchScreen(
     },
   ) { topOverlayHeight ->
     val pullState = rememberPullToRefreshState()
-    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+    ReaderRefreshBox(
       isRefreshing = state.refreshing,
       state = pullState,
-      indicator = {
-        PullToRefreshDefaults.Indicator(
-          state = pullState,
-          isRefreshing = state.refreshing,
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-        )
-      },
+      failed = state.error != null || state.captchaRequired, topInset = topOverlayHeight,
       onRefresh = {
         chrome.show()
         vm.refresh()
@@ -1362,13 +1430,60 @@ fun SearchScreen(
         item {
           Column {
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(
-              value = state.query,
-              onValueChange = { input ->
+            val changeQuery: (String) -> Unit = { input ->
                 candidate = cn.heyread.app.navigation.firstSharedLink(input)
                 vm.setQuery(input)
-              },
-              modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("search-query"),
+              }
+            val queryModifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("search-query")
+            if (LocalMiuix.current) {
+              Row(Modifier.fillMaxWidth().padding(horizontal = if (editing) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextField(
+                  value = state.query, onValueChange = changeQuery,
+                  modifier = Modifier.weight(1f).onFocusChanged { editing = it.isFocused }.testTag("search-query"),
+                  shape = MaterialTheme.shapes.medium,
+                  colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                  ),
+                  placeholder = { Text("搜索小黑盒帖子", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true,
+                  trailingIcon = if (state.query.isEmpty()) null else ({
+                    IconButton(onClick = { changeQuery("") }, modifier = Modifier.testTag("search-clear")) {
+                      Icon(Icons.Filled.Close, "清空输入")
+                    }
+                  }),
+                  keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                  keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { submitInput() }),
+                )
+              }
+              Box {
+                TextButton(onClick = { showScopes = true }, modifier = Modifier.testTag("search-scope")) {
+                  Text("搜索范围 · " + state.scope.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Icon(Icons.Filled.ArrowDropDown, null)
+                }
+                DropdownMenu(expanded = showScopes, onDismissRequest = { showScopes = false },
+                  shape = MaterialTheme.shapes.medium, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                  vm.availableScopes().forEach { scope ->
+                    val label = when (scope.type) {
+                      SearchScopeType.GLOBAL -> "全站"
+                      SearchScopeType.SECTION -> "分区 · ${scope.name}"
+                      SearchScopeType.HASHTAG -> "话题 · ${scope.name}"
+                    }
+                    DropdownMenuItem(text = { Text(label) },
+                      trailingIcon = { if (scope == state.scope) Text("✓") },
+                      onClick = {
+                        showScopes = false
+                        candidate = null
+                        vm.changeScope(scope)
+                      })
+                  }
+                }
+              }
+            } else OutlinedTextField(
+              value = state.query,
+              onValueChange = changeQuery,
+              modifier = queryModifier,
               placeholder = { Text("搜索小黑盒帖子") },
               leadingIcon = { Icon(Icons.Filled.Search, null) },
               singleLine = true,
@@ -1383,7 +1498,7 @@ fun SearchScreen(
                   }
                 ),
             )
-            Spacer(Modifier.height(16.dp))
+            if (!LocalMiuix.current) Spacer(Modifier.height(16.dp))
             MotionButton(
               onClick = {
                 submitInput()
@@ -1532,7 +1647,12 @@ fun SearchScreen(
             }
           }
           items(visibleHistory, key = { it.key }) { entry ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val historyRow = if (LocalMiuix.current) Modifier
+              .clip(MaterialTheme.shapes.medium)
+              .background(MaterialTheme.colorScheme.surfaceContainerLow)
+              .padding(start = 16.dp, end = 4.dp)
+            else Modifier
+            Row(Modifier.fillMaxWidth().then(historyRow), verticalAlignment = Alignment.CenterVertically) {
               Column(
                 Modifier.weight(1f)
                   .heightIn(min = 48.dp)
@@ -1631,7 +1751,31 @@ internal fun DetailPagerPages(
       Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
         header()
         if (pageCount > 1) {
-          TabRow(
+          if (LocalMiuix.current && androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.4f) {
+            // Size tabs to the article pane. Miuix 0.4 TabRow requires WindowMetricsCalculator.
+            Row(
+              Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .testTag("article-detail-tabs").selectableGroup(),
+              horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+              listOf("正文", commentLabel).forEachIndexed { index, label ->
+                val selected = state.currentPage == index
+                val colors = MaterialTheme.colorScheme
+                Tab(
+                  selected = selected,
+                  onClick = { selectPage(index) },
+                  enabled = routeActive && parentPaneActive,
+                  modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(if (selected) colors.surfaceContainerLow else colors.background)
+                    .testTag(if (index == 0) "article-tab-body" else "article-tab-comments"),
+                  selectedContentColor = colors.onSurface,
+                  unselectedContentColor = colors.onSurfaceVariant,
+                  text = { Text(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                )
+              }
+            }
+          } else TabRow(
             selectedTabIndex = state.currentPage,
             modifier = Modifier.testTag("article-detail-tabs"),
             indicator = { tabPositions ->
@@ -2077,16 +2221,10 @@ fun DetailScreen(
       bodyContent = {
         val topOverlayHeight = LocalDetailChromeTopPadding.current
         val pullState = rememberPullToRefreshState()
-        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        ReaderRefreshBox(
           isRefreshing = false,
           state = pullState,
-          indicator = {
-            PullToRefreshDefaults.Indicator(
-              state = pullState,
-              isRefreshing = false,
-              modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-            )
-          },
+          topInset = topOverlayHeight,
           onRefresh = {
             detailChrome.show()
             if (signedInHeybox) accountViewModel.loadFullArticle(s, force = true)
@@ -2138,22 +2276,23 @@ fun DetailScreen(
                   Column {
                     Text(
                       sourceLabel(s.source),
-                      fontSize = 12.sp,
+                      style = MaterialTheme.typography.labelMedium,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     RichText(
                       s.title,
-                      fontSize = 29.sp,
+                      fontSize = MaterialTheme.typography.headlineSmall.fontSize,
                       fontWeight = FontWeight.Bold,
-                      lineHeight = 37.sp,
+                      lineHeight = MaterialTheme.typography.headlineSmall.lineHeight,
+                      color = MaterialTheme.colorScheme.onSurface,
                       noImages = ui.noImages,
                     )
                     ProfileRow(
                       profile,
                       s.author,
                       ui.noImages,
-                      Modifier.padding(top = 10.dp),
+                      Modifier.padding(top = 14.dp, bottom = 6.dp),
                       timestamp = s.date,
                       onProfileClick = onOpenProfile,
                     ) {
@@ -2446,16 +2585,10 @@ fun DetailScreen(
       commentsContent = {
         val topOverlayHeight = LocalDetailChromeTopPadding.current
         val pullState = rememberPullToRefreshState()
-        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        ReaderRefreshBox(
           isRefreshing = commentsRefreshing,
           state = pullState,
-          indicator = {
-            PullToRefreshDefaults.Indicator(
-              state = pullState,
-              isRefreshing = commentsRefreshing,
-              modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-            )
-          },
+          topInset = topOverlayHeight,
           onRefresh = {
             detailChrome.show()
             if (signedInHeybox) accountViewModel.refreshComments(s) else onLogin()
@@ -2643,7 +2776,11 @@ fun DetailScreen(
     )
   }
   if (showCommentSheet && signedInHeybox) {
-    ModalBottomSheet(onDismissRequest = { if (!social.commentBusy) showCommentSheet = false }) {
+    ModalBottomSheet(
+      onDismissRequest = { if (!social.commentBusy) showCommentSheet = false },
+      shape = if (LocalMiuix.current) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else BottomSheetDefaults.ExpandedShape,
+      containerColor = if (LocalMiuix.current) MaterialTheme.colorScheme.surfaceContainerLow else BottomSheetDefaults.ContainerColor,
+    ) {
       Column(
         Modifier.fillMaxWidth().imePadding().padding(horizontal = 22.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -3307,5 +3444,118 @@ private fun StoryRowPreview() {
       true,
       onOpen = {},
     )
+  }
+}
+
+
+private const val RefreshHoldMillis = 650L
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun ReaderRefreshBox(
+  isRefreshing: Boolean,
+  onRefresh: () -> Unit,
+  modifier: Modifier,
+  state: androidx.compose.material3.pulltorefresh.PullToRefreshState,
+  topInset: Dp,
+  failed: Boolean? = null,
+  content: @Composable BoxScope.() -> Unit,
+) {
+  androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+    isRefreshing = isRefreshing, onRefresh = onRefresh, state = state, modifier = modifier,
+    indicator = {},
+  ) {
+    ReaderRefreshIndicator(state, isRefreshing, failed, topInset, content)
+  }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun BoxScope.ReaderRefreshIndicator(
+  state: androidx.compose.material3.pulltorefresh.PullToRefreshState,
+  refreshing: Boolean,
+  failed: Boolean?,
+  topInset: Dp,
+  content: @Composable BoxScope.() -> Unit = {},
+) {
+  if (!LocalMiuix.current) {
+    content()
+    PullToRefreshDefaults.Indicator(state = state, isRefreshing = refreshing,
+      modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset))
+    return
+  }
+  val motion = LocalMotionEnabled.current
+  val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+  val phase by remember(state) {
+    derivedStateOf {
+      when {
+        state.distanceFraction >= 1f -> 2
+        state.distanceFraction > .06f -> 1
+        else -> 0
+      }
+    }
+  }
+  var armed by remember(state) { mutableStateOf(false) }
+  var previous by remember(state) { mutableStateOf(refreshing) }
+  var result by remember(state) { mutableStateOf<String?>(null) }
+  LaunchedEffect(phase, refreshing) {
+    if (refreshing || phase == 0) armed = false
+    else if (phase == 2 && !armed && !state.isAnimating) {
+      armed = true
+      haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
+  }
+  LaunchedEffect(refreshing) {
+    val finished = previous && !refreshing && failed != null
+    previous = refreshing
+    result = if (finished) (if (failed == true) "刷新失败" else "刷新完成") else null
+    if (finished) {
+      kotlinx.coroutines.delay(RefreshHoldMillis)
+      result = null
+    }
+  }
+  val holding = refreshing || result != null
+  val rest = androidx.compose.animation.core.animateFloatAsState(
+    if (holding) 1f else 0f,
+    animationSpec = androidx.compose.animation.core.tween(if (motion) 180 else 0),
+    label = "refresh-rest",
+  )
+  // Move only the list layer. The app bar and the nested scroll connection stay anchored.
+  Box(Modifier.fillMaxSize().graphicsLayer {
+    val drag = if (motion) state.distanceFraction else 0f
+    translationY = 76.dp.toPx() * maxOf(rest.value, drag)
+  }, content = content)
+  val label = when {
+    refreshing -> "正在刷新"
+    result != null && (phase == 0 || state.isAnimating) -> result
+    phase == 2 -> "松开刷新"
+    phase == 1 -> "下拉刷新"
+    else -> null
+  } ?: return
+  val ink = MaterialTheme.colorScheme.onSurfaceVariant
+  Column(
+    Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp)
+      .testTag("miuix-refresh").graphicsLayer {
+        if (motion && !holding) {
+          alpha = ((state.distanceFraction - .32f) * 3f).coerceIn(0f, 1f)
+          translationY = 76.dp.toPx() * (state.distanceFraction - 1f)
+        }
+      },
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    if (refreshing && motion) {
+      top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator(size = 24.dp)
+    } else if (!holding) {
+      androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
+        val stretch = if (motion) 76.dp.toPx() * (state.distanceFraction - 1f).coerceAtLeast(0f) else 0f
+        drawRoundRect(ink, androidx.compose.ui.geometry.Offset(2.dp.toPx(), -stretch),
+          androidx.compose.ui.geometry.Size(20.dp.toPx(), 20.dp.toPx() + stretch),
+          androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+          style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
+      }
+    }
+    Text(label, style = MaterialTheme.typography.labelMedium,
+      color = if (label == "刷新失败") MaterialTheme.colorScheme.error else ink)
   }
 }

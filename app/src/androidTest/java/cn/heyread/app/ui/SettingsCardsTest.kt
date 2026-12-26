@@ -85,7 +85,17 @@ class SettingsCardsTest {
   fun appearanceChoicesSurviveSystemBackFromTheCategory() {
     val ui = mutableStateOf(UiState(theme = "system", homeLayout = HomeLayout.A))
     compose.setContent {
-      HeyReadTheme("light") {
+      HeyReadTheme(
+        ui.value.theme,
+        miuix = ui.value.miuix,
+        miuixMonet = ui.value.miuixMonet,
+        miuixHaptics = ui.value.miuixHaptics,
+        miuixGlass = ui.value.miuixGlass,
+        onHapticsChange = { ui.value = ui.value.copy(miuixHaptics = it) },
+        onGlassChange = { ui.value = ui.value.copy(miuixGlass = it) },
+        onMonetChange = { ui.value = ui.value.copy(miuixMonet = it) },
+        onStyleChange = { ui.value = ui.value.copy(miuix = it) },
+      ) {
         MineSettingsContent(
           ui = ui.value,
           account = AccountUiState(loadingSession = false),
@@ -108,6 +118,25 @@ class SettingsCardsTest {
     }
 
     compose.onNodeWithTag("settings-category-appearance").performClick()
+    compose.onNodeWithTag("settings-style-md3").performScrollTo().assertIsSelected()
+    compose.onNodeWithTag("settings-style-miuix").performClick().assertIsSelected()
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      compose.onNodeWithTag("settings-miuix-glass").performScrollTo().assertIsOn()
+        .performClick().assertIsOff().performClick().assertIsOn()
+    }
+    val feedback = compose.onNodeWithTag("settings-miuix-haptics")
+    feedback.performScrollTo().assertIsOn().performClick().assertIsOff()
+    val monet = compose.onNodeWithTag("settings-miuix-monet")
+    monet.performScrollTo().assertIsOff().performClick().assertIsOn()
+    compose.onNodeWithTag("settings-accent-green").performScrollTo().performClick()
+    monet.performScrollTo().performClick().assertIsOff()
+    compose.onNodeWithTag("settings-accent-green").assertDoesNotExist()
+    compose.onNodeWithTag("settings-theme-dark").performScrollTo().performClick()
+    compose.onNodeWithTag("settings-style-miuix").performScrollTo().assertIsSelected()
+    compose.onNodeWithTag("settings-style-md3").performScrollTo().performClick().assertIsSelected()
+    monet.assertDoesNotExist()
+    feedback.assertDoesNotExist()
+    compose.onNodeWithTag("settings-accent-green").performScrollTo().assertIsSelected()
     compose.onNodeWithTag("settings-theme-light").performScrollTo().performClick()
     compose.onNodeWithTag("settings-layout-C").performScrollTo().performClick()
     compose.onNodeWithTag("settings-motion").performScrollTo().performClick()

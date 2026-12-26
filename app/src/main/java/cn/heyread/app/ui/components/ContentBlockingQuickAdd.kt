@@ -176,7 +176,7 @@ fun ContentBlockingQuickAdd(
   }
 
   if (dialogOpen && isCurrentPage) {
-    AlertDialog(
+    cn.heyread.app.ui.components.ReaderDialog(
       onDismissRequest = { dialogOpen = false },
       modifier = Modifier.testTag("content-blocking-quick-add-dialog"),
       title = { Text(label) },

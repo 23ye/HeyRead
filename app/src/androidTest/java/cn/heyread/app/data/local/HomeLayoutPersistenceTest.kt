@@ -13,6 +13,27 @@ import org.junit.runner.RunWith
 class HomeLayoutPersistenceTest {
     @get:Rule val recordsRule = RecordsTestRule()
     @Test
+    fun styleRestoresFromStartupSnapshot() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun open() = LibraryStore(context, recordsRule.preferences, recordsRule.records)
+        val original = open().getStartupAppearance()
+        assertEquals(false, original.miuix)
+        open().setMiuix(true)
+        assertEquals(original.copy(miuix = true), open().getStartupAppearance())
+        open().setMiuixMonet(true)
+        assertEquals(original.copy(miuix = true, miuixMonet = true), open().getStartupAppearance())
+        open().setMiuixGlass(false)
+        assertEquals(false, open().getStartupAppearance().miuixGlass)
+        open().setMiuixGlass(true)
+        open().setMiuixHaptics(false)
+        assertEquals(false, open().getStartupAppearance().miuixHaptics)
+        open().setMiuixHaptics(true)
+        open().setMiuixMonet(false)
+        open().setMiuix(false)
+        assertEquals(original, open().getStartupAppearance())
+    }
+
+    @Test
     fun homeLayoutPersistsIndependentlyOfOtherPreferencesAndHistories() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = LibraryStore(context, recordsRule.preferences, recordsRule.records)

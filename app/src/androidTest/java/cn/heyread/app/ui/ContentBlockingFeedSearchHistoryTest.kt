@@ -26,6 +26,7 @@ import cn.heyread.app.data.local.SearchHistoryStore
 import cn.heyread.app.data.model.ContentBlockKind
 import cn.heyread.app.data.model.ContentBlockRule
 import cn.heyread.app.data.model.ContentBlockingConfig
+import cn.heyread.app.ui.screens.ReaderRefreshIndicator
 import cn.heyread.app.data.model.SearchScope
 import cn.heyread.app.data.model.Source
 import cn.heyread.app.data.model.Story
@@ -108,6 +109,25 @@ class ContentBlockingFeedSearchHistoryTest {
   }
 
   @Test
+  @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+  fun miuixRefreshShowsProgressAndFailure() {
+    val refreshing = androidx.compose.runtime.mutableStateOf(true)
+    compose.setContent {
+      HeyReadTheme("light", miuix = true, motionEnabled = false) {
+        androidx.compose.foundation.layout.Box {
+          ReaderRefreshIndicator(
+            androidx.compose.material3.pulltorefresh.rememberPullToRefreshState(),
+            refreshing.value, !refreshing.value, androidx.compose.ui.unit.Dp(0f),
+          )
+        }
+      }
+    }
+    compose.onNodeWithText("正在刷新").assertIsDisplayed()
+    compose.runOnIdle { refreshing.value = false }
+    compose.onNodeWithText("刷新失败").assertIsDisplayed()
+  }
+
+  @Test
   fun searchKeepsRawPageAndAllowsOneExplicitBatchWithFilteredResults() {
     val calls = CopyOnWriteArrayList<Int>()
     val firstPage =
@@ -134,12 +154,17 @@ class ContentBlockingFeedSearchHistoryTest {
       )
     searchOwner = ViewModelStore().also { it.put("content-filter-search", vm) }
     compose.setContent {
-      HeyReadTheme("light", motionEnabled = false) {
+      HeyReadTheme("light", miuix = true, motionEnabled = false) {
         ProvideContentBlockingContext(feedFilterContext()) {
           SearchScreen(UiState(noImages = true), vm, {}, {})
         }
       }
     }
+    compose.onNodeWithTag("search-query").performTextInput("draft")
+    compose.onNodeWithTag("search-clear").performClick()
+    compose.onNodeWithTag("search-scope").performClick()
+    compose.onNodeWithText("全站").performClick()
+    assertEquals(0, calls.size)
     compose.onNodeWithTag("search-query").performTextInput("query")
     compose.onNodeWithTag("search-submit").performClick()
     compose.waitUntil(5_000) { calls.size == 1 }

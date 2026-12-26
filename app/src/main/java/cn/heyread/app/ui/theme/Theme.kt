@@ -1,6 +1,18 @@
 package cn.heyread.app.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.SmoothRoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -19,6 +31,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import cn.heyread.app.ui.motion.LocalMotionEnabled
+
+internal val LocalMiuix = staticCompositionLocalOf { false }
+private object SilentFeedback : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
+
+internal val LocalHapticsChange = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+internal val LocalGlassChange = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+internal val LocalMonetChange = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+internal val LocalStyleChange = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
 internal val accentOptions = listOf("classic", "blue", "green", "purple", "wallpaper")
 
@@ -42,9 +64,9 @@ internal val classicLight =
         onError = Color(0xFFFFFFFF),
         errorContainer = Color(0xFFFFDAD6),
         onErrorContainer = Color(0xFF410002),
-        background = Color(0xFFF7F8FA),
+        background = Color(0xFFFCFAF6),
         onBackground = Color(0xFF1D1B16),
-        surface = Color(0xFFF7F8FA),
+        surface = Color(0xFFFCFAF6),
         onSurface = Color(0xFF1D1B16),
         surfaceVariant = Color(0xFFEAE2CF),
         onSurfaceVariant = Color(0xFF4B4639),
@@ -55,12 +77,12 @@ internal val classicLight =
         inverseOnSurface = Color(0xFFF6F0E7),
         inversePrimary = Color(0xFFE7C439),
         surfaceDim = Color(0xFFDFD9D0),
-        surfaceBright = Color(0xFFFFF8EF),
+        surfaceBright = Color(0xFFFFFCF8),
         surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF9F3E9),
-        surfaceContainer = Color(0xFFF3EDE4),
-        surfaceContainerHigh = Color(0xFFEEE7DE),
-        surfaceContainerHighest = Color(0xFFE8E2D9),
+        surfaceContainerLow = Color(0xFFF4F1EB),
+        surfaceContainer = Color(0xFFEFEBE5),
+        surfaceContainerHigh = Color(0xFFEAE6DF),
+        surfaceContainerHighest = Color(0xFFE4E0D9),
         surfaceTint = Color(0xFF151719),
     )
 
@@ -82,9 +104,9 @@ internal val classicDark =
         onError = Color(0xFF690005),
         errorContainer = Color(0xFF93000A),
         onErrorContainer = Color(0xFFFFB4AB),
-        background = Color(0xFF101214),
+        background = Color(0xFF151410),
         onBackground = Color(0xFFE8E2D9),
-        surface = Color(0xFF101214),
+        surface = Color(0xFF151410),
         onSurface = Color(0xFFE8E2D9),
         surfaceVariant = Color(0xFF4B4639),
         onSurfaceVariant = Color(0xFFCEC6B4),
@@ -94,13 +116,13 @@ internal val classicDark =
         inverseSurface = Color(0xFFE8E2D9),
         inverseOnSurface = Color(0xFF33302A),
         inversePrimary = Color(0xFF715C00),
-        surfaceDim = Color(0xFF15130E),
+        surfaceDim = Color(0xFF151410),
         surfaceBright = Color(0xFF3C3933),
-        surfaceContainerLowest = Color(0xFF100E09),
-        surfaceContainerLow = Color(0xFF1D1B16),
-        surfaceContainer = Color(0xFF221F1A),
-        surfaceContainerHigh = Color(0xFF2C2A24),
-        surfaceContainerHighest = Color(0xFF37342E),
+        surfaceContainerLowest = Color(0xFF100F0C),
+        surfaceContainerLow = Color(0xFF1E1C17),
+        surfaceContainer = Color(0xFF23211C),
+        surfaceContainerHigh = Color(0xFF2E2B25),
+        surfaceContainerHighest = Color(0xFF39362F),
         surfaceTint = Color(0xFFF8D348),
     )
 
@@ -351,6 +373,14 @@ fun HeyReadTheme(
     motionEnabled: Boolean = true,
     onFallback: (String?) -> Unit = {},
     globalFontFamily: FontFamily = FontFamily.Default,
+    miuix: Boolean = false,
+    miuixMonet: Boolean = false,
+    miuixHaptics: Boolean = true,
+    miuixGlass: Boolean = true,
+    onHapticsChange: (Boolean) -> Unit = {},
+    onGlassChange: (Boolean) -> Unit = {},
+    onMonetChange: (Boolean) -> Unit = {},
+    onStyleChange: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val dark = theme == "dark" || (theme == "system" && isSystemInDarkTheme())
@@ -366,40 +396,120 @@ fun HeyReadTheme(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     @Suppress("UNUSED_VARIABLE") val refreshOnResume = resumeRevision + configuration.hashCode()
+    val useDefaults = miuix && !miuixMonet
     val dynamic =
-        if (accent == "wallpaper" && Build.VERSION.SDK_INT >= 31) {
+        if (!useDefaults && accent == "wallpaper" && Build.VERSION.SDK_INT >= 31) {
             runCatching {
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
         } else null
     val fallbackMessage =
         when {
-            accent != "wallpaper" -> null
+            useDefaults || accent != "wallpaper" -> null
             Build.VERSION.SDK_INT < 31 -> "壁纸取色需要 Android 12 及以上，当前使用经典黄主题。"
             dynamic?.isFailure == true -> "无法读取系统壁纸配色，当前使用经典黄主题。"
             else -> null
         }
     LaunchedEffect(fallbackMessage) { onFallback(fallbackMessage) }
     val scheme =
-        when (accent) {
+        if (useDefaults) {
+            if (dark) darkColorScheme() else lightColorScheme()
+        } else when (accent) {
             "wallpaper" -> dynamic?.getOrNull() ?: if (dark) classicDark else classicLight
             "blue" -> if (dark) blueDark else blueLight
             "green" -> if (dark) greenDark else greenLight
             "purple" -> if (dark) purpleDark else purpleLight
             else -> if (dark) classicDark else classicLight
         }
-    val typography = remember(globalFontFamily) { Typography().withFontFamily(globalFontFamily) }
-    MaterialTheme(
-        colorScheme = scheme,
-        typography = typography,
-    ) {
-        CompositionLocalProvider(
-            LocalMotionEnabled provides motionEnabled,
-            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = globalFontFamily),
-            content = content,
+    val typography = remember(globalFontFamily, miuix) {
+        val base = Typography().withFontFamily(globalFontFamily)
+        if (!miuix) base else base.copy(
+            titleLarge = base.titleLarge.copy(fontSize = 21.sp, lineHeight = 28.sp),
+            titleMedium = base.titleMedium.copy(fontSize = 17.sp, lineHeight = 24.sp),
+            bodyMedium = base.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp),
+            labelMedium = base.labelMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
         )
     }
+    val lastDark = remember { androidx.compose.runtime.mutableStateOf(dark) }
+    val brightness = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(dark, miuix, motionEnabled) {
+        val changed = lastDark.value != dark
+        lastDark.value = dark
+        if (changed && miuix && motionEnabled) {
+            brightness.snapTo(.78f)
+            brightness.animateTo(1f, androidx.compose.animation.core.tween(210))
+        } else brightness.snapTo(1f)
+    }
+    val palette = remember(dark, scheme.primary, useDefaults) {
+        if (useDefaults) {
+            if (dark) top.yukonga.miuix.kmp.theme.darkColorScheme()
+            else top.yukonga.miuix.kmp.theme.lightColorScheme()
+        } else if (dark) top.yukonga.miuix.kmp.theme.darkColorScheme(primary = scheme.primary)
+        else top.yukonga.miuix.kmp.theme.lightColorScheme(primary = scheme.primary)
+    }
+    val colors = remember(miuix, palette, scheme) {
+        if (!miuix) scheme else {
+            val base = palette.background
+            val card = palette.surface
+            val ink = if (dark) Color.White else Color.Black
+            val tint = lerp(card, palette.primary, if (dark) .22f else .12f)
+            val foundation = if (useDefaults) scheme.copy(
+                primary = palette.primary, onPrimary = palette.onPrimary,
+                secondary = palette.primary, onSecondary = palette.onPrimary,
+                tertiary = palette.primary, onTertiary = palette.onPrimary,
+                tertiaryContainer = tint, onTertiaryContainer = ink,
+                inversePrimary = palette.primary,
+            ) else scheme
+            foundation.copy(
+                background = base, onBackground = ink, surface = base, onSurface = ink,
+                surfaceContainerLowest = base, surfaceContainerLow = card, surfaceContainer = card,
+                surfaceContainerHigh = lerp(card, ink, .055f),
+                surfaceContainerHighest = lerp(card, ink, .085f),
+                surfaceVariant = lerp(card, ink, .07f), onSurfaceVariant = lerp(card, ink, .65f),
+                outline = lerp(card, ink, .48f), outlineVariant = lerp(card, ink, .12f),
+                primaryContainer = tint, onPrimaryContainer = ink,
+                secondaryContainer = tint, onSecondaryContainer = palette.primary,
+                surfaceTint = Color.Transparent,
+            )
+        }
+    }
+    val corners = remember(miuix) {
+        if (!miuix) Shapes() else Shapes(
+            small = SmoothRoundedCornerShape(12.dp),
+            medium = SmoothRoundedCornerShape(18.dp),
+            large = SmoothRoundedCornerShape(24.dp),
+        )
+    }
+    MaterialTheme(
+        colorScheme = colors,
+        shapes = corners,
+        typography = typography,
+    ) {
+        val materialIndication = LocalIndication.current
+        MiuixTheme(colors = palette) {
+            CompositionLocalProvider(
+                LocalMiuix provides miuix,
+                LocalHapticsChange provides onHapticsChange,
+                LocalGlassEnabled provides (miuix && miuixGlass),
+                LocalGlassChange provides onGlassChange,
+                LocalHapticFeedback provides if (miuix && !miuixHaptics) SilentFeedback else LocalHapticFeedback.current,
+                LocalMonetChange provides onMonetChange,
+                LocalStyleChange provides onStyleChange,
+                LocalIndication provides if (miuix && motionEnabled) LocalIndication.current else materialIndication,
+                LocalMotionEnabled provides motionEnabled,
+                LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = globalFontFamily),
+            ) {
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.graphicsLayer { alpha = brightness.value },
+                    propagateMinConstraints = true,
+                ) { content() }
+            }
+        }
+    }
 }
+
+internal val Typography.featuredTitle
+    get() = titleLarge.copy(fontSize = 20.sp, lineHeight = 28.sp)
 
 private fun Typography.withFontFamily(fontFamily: FontFamily): Typography =
     copy(
@@ -409,8 +519,8 @@ private fun Typography.withFontFamily(fontFamily: FontFamily): Typography =
         headlineLarge = headlineLarge.copy(fontFamily = fontFamily),
         headlineMedium = headlineMedium.copy(fontFamily = fontFamily),
         headlineSmall = headlineSmall.copy(fontFamily = fontFamily),
-        titleLarge = titleLarge.copy(fontFamily = fontFamily),
-        titleMedium = titleMedium.copy(fontFamily = fontFamily),
+        titleLarge = titleLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+        titleMedium = titleMedium.copy(fontFamily = fontFamily, fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
         titleSmall = titleSmall.copy(fontFamily = fontFamily),
         bodyLarge = bodyLarge.copy(fontFamily = fontFamily),
         bodyMedium = bodyMedium.copy(fontFamily = fontFamily),

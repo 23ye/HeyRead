@@ -39,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -422,7 +421,7 @@ fun DynamicFeedScreen(
       initialTopHeight = 128.dp,
       topBar = {
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-          PageTopBar("动态", isRoot = true, onBack = {})
+          PageTopBar("动态", isRoot = true, onBack = {}, scrolled = cn.heyread.app.ui.theme.LocalMiuix.current && listState.canScrollBackward)
           Row(
             Modifier.fillMaxWidth()
               .horizontalScroll(rememberScrollState())
@@ -596,17 +595,11 @@ private fun RecommendedFeedList(
   onManualLoadMore: () -> Unit,
 ) {
   val pullState = rememberPullToRefreshState()
-  PullToRefreshBox(
+  ReaderRefreshBox(
     isRefreshing = state.refreshing,
     onRefresh = onRefresh,
     state = pullState,
-    indicator = {
-      PullToRefreshDefaults.Indicator(
-        state = pullState,
-        isRefreshing = state.refreshing,
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-      )
-    },
+    failed = state.error != null, topInset = topOverlayHeight,
     modifier = modifier.testTag("dynamic-recommend-list"),
   ) {
     LazyColumn(
@@ -689,17 +682,11 @@ private fun FollowedFeedList(
   onAuthorCaptchaResult: (Long, CaptchaCallbackResult) -> Unit,
 ) {
   val pullState = rememberPullToRefreshState()
-  PullToRefreshBox(
+  ReaderRefreshBox(
     isRefreshing = isRefreshing,
     onRefresh = onRefresh,
     state = pullState,
-    indicator = {
-      PullToRefreshDefaults.Indicator(
-        state = pullState,
-        isRefreshing = isRefreshing,
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-      )
-    },
+    failed = (if (authorSelected) authorContent?.error else state.error) != null, topInset = topOverlayHeight,
     modifier = modifier.testTag("dynamic-follow-list"),
   ) {
     LazyColumn(

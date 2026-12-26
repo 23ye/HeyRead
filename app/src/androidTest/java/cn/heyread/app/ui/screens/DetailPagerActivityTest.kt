@@ -45,9 +45,14 @@ class DetailPagerActivityTest {
   @get:Rule val compose = createComposeRule()
 
   @Test
-  fun tabNavigationKeepsBodyAndCommentScrollPositionsIndependent() {
+  fun tabNavigationKeepsBodyAndCommentScrollPositionsIndependent() = checkTabs(false)
+
+  @Test
+  fun miuixArticleOpensAndSwitchesBetweenBodyAndComments() = checkTabs(true)
+
+  private fun checkTabs(miuix: Boolean) {
     compose.setContent {
-      HeyReadTheme("light") {
+      HeyReadTheme("light", miuix = miuix) {
         val pagerState = rememberPagerState(pageCount = { 2 })
         val bodyListState = rememberLazyListState()
         val commentsListState = rememberLazyListState()

@@ -80,11 +80,16 @@ class SteamGameSearchComponentsTest {
   }
 
   @Test
-  fun querySubmitsOnlyFromButtonOrSearchImeAction() {
+  fun querySubmitsOnlyFromButtonOrSearchImeAction() = checkSteamInput(false)
+
+  @Test
+  fun miuixSteamQueryUsesOneLineAndSupportsIme() = checkSteamInput(true)
+
+  private fun checkSteamInput(miuix: Boolean) {
     val state = mutableStateOf(SteamGameSearchState())
     val submitted = mutableListOf<String>()
     compose.setContent {
-      HeyReadTheme("light") {
+      HeyReadTheme("light", miuix = miuix) {
         SteamGameSearchSection(
           state = state.value,
           noImages = true,
@@ -98,6 +103,8 @@ class SteamGameSearchComponentsTest {
     }
 
     val query = compose.onNodeWithTag("steam-game-search-query")
+    val height = query.fetchSemanticsNode().boundsInRoot.height
+    with(compose.density) { assertTrue(height in 48.dp.toPx()..57.dp.toPx()) }
     query.performTextInput("Hades")
     assertTrue(submitted.isEmpty())
     compose.onNodeWithTag("steam-game-search-submit").performClick()

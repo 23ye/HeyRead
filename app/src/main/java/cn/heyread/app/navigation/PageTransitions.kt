@@ -184,7 +184,8 @@ internal fun PageMotionContainer(
     val entering = visibility.transition.targetState == EnterExitState.Visible
     val record = transitionRecord ?: PageTransitionRecord(previousRoute, currentRoute, false)
     val offsets = pageLayerPolicy(record, entering, isRtl)
-    val x = if (entering) offsets.enterFraction else offsets.exitFraction
+    val miuix = cn.heyread.app.ui.theme.LocalMiuix.current
+    val x = (if (entering) offsets.enterFraction else offsets.exitFraction) * if (miuix) .82f else 1f
     val fraction =
       visibility.transition.animateFloat(
         transitionSpec = { tween(MotionTokens.PAGE, easing = MotionTokens.EMPHASIZED) },
@@ -197,7 +198,10 @@ internal fun PageMotionContainer(
       remember(fraction, x) { derivedStateOf { pageWidthPx * x * (1f - fraction.value) } }
     layerModifier =
       Modifier.onSizeChanged { pageWidthPx = it.width.toFloat() }
-        .graphicsLayer { translationX = size.width * x * (1f - fraction.value) }
+        .graphicsLayer {
+          translationX = size.width * x * (1f - fraction.value)
+          if (miuix) alpha = .72f + .28f * fraction.value
+        }
   } else {
     translationState = zeroTranslation
     layerModifier = Modifier

@@ -269,12 +269,17 @@ class BottomBarMotionTest {
   }
 
   @Test
-  fun holdingAnUnselectedTabAddsNoPressBackgroundAndStillNavigatesOnTap() {
+  fun holdingAnUnselectedTabAddsNoPressBackgroundAndStillNavigatesOnTap() = checkTabPress(false)
+
+  @Test
+  fun miuixTabPressNavigatesOnce() = checkTabPress(true)
+
+  private fun checkTabPress(miuix: Boolean) {
     compose.mainClock.autoAdvance = false
     val destination = mutableStateOf("discover")
     var navigations = 0
     compose.setContent {
-      HeyReadTheme("light", motionEnabled = false) {
+      HeyReadTheme("light", motionEnabled = false, miuix = miuix) {
         Surface(Modifier.fillMaxSize()) {
           androidx.compose.foundation.layout.Column {
             Spacer(Modifier.weight(1f))

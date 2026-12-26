@@ -3,7 +3,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "cn.heyread.app"
     compileSdk = 35
-    defaultConfig { applicationId = "cn.heyread.app"; minSdk = 26; targetSdk = 35; versionCode = 70; versionName = "1.39"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "cn.heyread.app"; minSdk = 26; targetSdk = 35; versionCode = 86; versionName = "1.40.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -15,6 +15,9 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    // Use the Android artifacts with our existing AndroidX Compose BOM.
+    implementation("top.yukonga.miuix.kmp:miuix-android:0.4.0@aar")
+    implementation("androidx.graphics:graphics-shapes-android:1.0.1@aar")
     val media3Version = "1.8.1"
     val composeBom = platform("androidx.compose:compose-bom:2025.04.01")
     implementation(composeBom)

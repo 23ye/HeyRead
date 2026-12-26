@@ -311,13 +311,24 @@ class ScrollChromeTest {
     compose.onNodeWithTag("heyread-bottom-tabs").assertIsDisplayed()
   }
 
+  @Test
+  fun glassTabsRemainInteractiveAfterScrolling() {
+    setContent(motionEnabled = false, floating = true, miuix = true)
+    val initial = listBounds()
+    touchBrowse()
+    touchBrowse(reverse = true)
+    compose.onNodeWithTag("root-tab-games").performClick().assertIsSelected()
+    assertEquals(initial, listBounds())
+  }
+
   private fun setContent(
     motionEnabled: Boolean,
     floating: Boolean = false,
     edges: PaneEdges = PaneEdges(),
+    miuix: Boolean = false,
   ) {
     compose.setContent {
-      HeyReadTheme("light", motionEnabled = motionEnabled) {
+      HeyReadTheme("light", motionEnabled = motionEnabled, miuix = miuix) {
         val chrome = rememberScrollChromeState(
           enabled = enabled.value,
           scope = scope.value,

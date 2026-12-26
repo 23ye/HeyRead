@@ -49,6 +49,10 @@ data class StartupAppearance(
   val floatingArticleActions: Boolean = false,
   val scrollChromeEnabled: Boolean = true,
   val scrollChromeScope: String = DEFAULT_SCROLL_CHROME_SCOPE,
+  val miuix: Boolean = false,
+  val miuixMonet: Boolean = false,
+  val miuixHaptics: Boolean = true,
+  val miuixGlass: Boolean = true,
 )
 
 @Singleton
@@ -93,6 +97,10 @@ class LibraryStore internal constructor(
     get() = context.cacheDir
 
   private val theme = stringPreferencesKey("theme")
+  private val monetKey = booleanPreferencesKey("miuix_monet")
+  private val hapticsKey = booleanPreferencesKey("miuix_haptics")
+  private val glassKey = booleanPreferencesKey("miuix_glass")
+  private val miuixStyle = booleanPreferencesKey("miuix_style")
   private val themeAccent = stringPreferencesKey("theme_accent")
   private val motionEnabled = booleanPreferencesKey("motion_enabled")
   private val tabletRail = booleanPreferencesKey("tablet_rail")
@@ -138,6 +146,22 @@ class LibraryStore internal constructor(
 
   suspend fun getTheme() = preferencesStore.data.first()[theme] ?: "system"
 
+  suspend fun setMiuixMonet(value: Boolean) {
+    preferencesStore.edit { it[monetKey] = value }
+  }
+
+  suspend fun setMiuixHaptics(value: Boolean) {
+    preferencesStore.edit { it[hapticsKey] = value }
+  }
+
+  suspend fun setMiuixGlass(value: Boolean) {
+    preferencesStore.edit { it[glassKey] = value }
+  }
+
+  suspend fun setMiuix(value: Boolean) {
+    preferencesStore.edit { it[miuixStyle] = value }
+  }
+
   suspend fun setThemeAccent(value: String) {
     preferencesStore.edit { it[themeAccent] = value }
   }
@@ -148,6 +172,10 @@ class LibraryStore internal constructor(
     val snapshot = preferencesStore.data.first()
     return StartupAppearance(
       theme = snapshot[theme] ?: "system",
+      miuixMonet = snapshot[monetKey] ?: false,
+      miuixHaptics = snapshot[hapticsKey] ?: true,
+      miuixGlass = snapshot[glassKey] ?: true,
+      miuix = snapshot[miuixStyle] ?: false,
       accent = snapshot[themeAccent] ?: "classic",
       motionEnabled = snapshot[motionEnabled] ?: true,
       noImages = snapshot[noImages] ?: false,

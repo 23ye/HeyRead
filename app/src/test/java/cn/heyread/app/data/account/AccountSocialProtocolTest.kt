@@ -28,6 +28,30 @@ class AccountSocialProtocolTest {
         )
 
     @Test
+    fun folderAndCyWritesUseSeparateRealIdentifiers() = runBlocking {
+        val calls = mutableListOf<Request>()
+        val repo = AccountRepository(requestExecutor = AccountRequestExecutor { request ->
+            calls += request
+            """{"status":"ok","result":{"folder":{"id":17,"name":"攻略"}}}"""
+        })
+        val folder = repo.createFolder("攻略")
+        repo.renameFolder(folder, "阅读")
+        repo.deleteFolder(folder)
+        repo.cancelCy("82")
+        assertEquals(listOf("add", "edit", "del", "operation"), calls.map { it.url.pathSegments.last() })
+        assertTrue(calls.all { it.method == "POST" })
+        assertEquals(mapOf("name" to "攻略"), form(calls[0]))
+        assertEquals(mapOf("folder_id" to "17", "name" to "阅读"), form(calls[1]))
+        assertEquals(mapOf("folder_id" to "17"), form(calls[2]))
+        assertEquals("1", calls[2].url.queryParameter("enable_new_style_collect"))
+        assertEquals("/bbs/app/comment/cy/operation", calls[3].url.encodedPath)
+        assertEquals(mapOf("comment_id" to "82", "op" to "0"), form(calls[3]))
+        assertTrue(runCatching { repo.cancelCy("0") }.isFailure)
+        assertTrue(runCatching { repo.deleteFolder(folder.copy(isDefault = true)) }.isFailure)
+        assertEquals(4, calls.size)
+    }
+
+    @Test
     fun onlineSearchFiltersMixedRowsAndCleansHighlightedTitle() = runBlocking {
         lateinit var request: Request
         val repo =

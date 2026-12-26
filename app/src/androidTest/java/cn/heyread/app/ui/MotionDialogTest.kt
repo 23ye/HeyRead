@@ -24,11 +24,16 @@ class MotionDialogTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun dialogRemainsMountedAndActionsDisableDuringAnimatedExit() {
+    fun dialogRemainsMountedAndActionsDisableDuringAnimatedExit() = checkDialog(false)
+
+    @Test
+    fun miuixDialogDisablesActionsDuringExit() = checkDialog(true)
+
+    private fun checkDialog(miuix: Boolean) {
         compose.mainClock.autoAdvance = false
         var confirmations = 0
         compose.setContent {
-            HeyReadTheme("light", motionEnabled = true) {
+            HeyReadTheme("light", motionEnabled = true, miuix = miuix) {
                 var visible by remember { mutableStateOf(false) }
                 Button(onClick = { visible = true }) { Text("打开确认") }
                 MotionAlertDialog(

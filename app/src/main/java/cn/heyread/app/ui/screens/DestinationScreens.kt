@@ -39,7 +39,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -199,16 +198,10 @@ fun DestinationScreen(
     val statusClearance = LocalScrollEdges.current.top
     val topBarMotion = key(chrome) { rememberChromeBarMotion(chrome.hideTop, chrome.motionEnabled) }
     val pullState = rememberPullToRefreshState()
-    PullToRefreshBox(
+    ReaderRefreshBox(
       isRefreshing = state.refreshing,
       state = pullState,
-      indicator = {
-        PullToRefreshDefaults.Indicator(
-          state = pullState,
-          isRefreshing = state.refreshing,
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-        )
-      },
+      failed = state.error != null, topInset = topOverlayHeight,
       onRefresh = {
         chrome.show()
         viewModel.refresh()
@@ -508,7 +501,8 @@ fun DestinationScreen(
                   onOpenSection,
                   selected = "${story.source}:${story.id}" == selectedStoryIdentity,
                 )
-                HorizontalDivider(Modifier.padding(top = 10.dp))
+                if (cn.heyread.app.ui.theme.LocalMiuix.current) Spacer(Modifier.height(10.dp))
+                else HorizontalDivider(Modifier.padding(top = 10.dp))
               }
             }
           }
@@ -591,7 +585,7 @@ fun DestinationUserHeader(
       )
     }
     Spacer(Modifier.height(10.dp))
-    HorizontalDivider()
+    if (!cn.heyread.app.ui.theme.LocalMiuix.current) HorizontalDivider()
   }
 }
 

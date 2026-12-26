@@ -1,5 +1,6 @@
 package cn.heyread.app.navigation
 
+import cn.heyread.app.ui.theme.*
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -38,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import cn.heyread.app.ui.theme.LocalMiuix
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -856,6 +858,14 @@ fun HeyReadNavigation(vm: AppViewModel) {
     ui.accent,
     motionEnabled,
     vm::setThemeNotice,
+    miuix = ui.miuix,
+    miuixMonet = ui.miuixMonet,
+    miuixHaptics = ui.miuixHaptics,
+    miuixGlass = ui.miuixGlass,
+    onMonetChange = vm::setMiuixMonet,
+    onHapticsChange = vm::setMiuixHaptics,
+    onGlassChange = vm::setMiuixGlass,
+    onStyleChange = vm::setMiuix,
     globalFontFamily = ui.readingPreferences.font.toComposeFontFamily(ui.customFontTypeface),
   ) {
     shareError?.let { message ->
@@ -1419,6 +1429,30 @@ private val rootTabs =
     )
 
 @Composable
+private fun selectedTabText() =
+  if (LocalMiuix.current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+
+@Composable
+private fun tabLabelStyle(selected: Boolean, style: androidx.compose.ui.text.TextStyle) =
+  if (LocalMiuix.current && selected) style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+  else style
+
+@Composable
+private fun Modifier.miuixTabIcon(selected: Boolean, motion: Boolean): Modifier {
+  if (!LocalMiuix.current) return this
+  val target = if (selected) 1f else 0f
+  val progress = if (motion) androidx.compose.animation.core.animateFloatAsState(
+    target, androidx.compose.animation.core.tween(180), label = "miuix-tab-selection",
+  ) else null
+  return graphicsLayer {
+    val fraction = progress?.value ?: target
+    scaleX = .96f + .12f * fraction
+    scaleY = scaleX
+    translationY = -1.dp.toPx() * fraction
+  }
+}
+
+@Composable
 internal fun HeyReadNavigationRail(
   route: String,
   motionEnabled: Boolean,
@@ -1444,14 +1478,14 @@ internal fun HeyReadNavigationRail(
         ) {
           Box(Modifier.width(64.dp).height(32.dp), contentAlignment = Alignment.Center) {
             RootTabCapsule(active, motionEnabled, name)
-            Icon(icon, contentDescription = null, modifier = Modifier.testTag("root-tab-icon-$name"),
+            Icon(icon, contentDescription = null, modifier = Modifier.miuixTabIcon(active, motionEnabled).testTag("root-tab-icon-$name"),
               tint = if (active) MaterialTheme.colorScheme.onSecondaryContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant)
           }
-          Spacer(Modifier.height(4.dp))
+          Spacer(Modifier.height(if (LocalMiuix.current) 2.dp else 4.dp))
           Text(label, modifier = Modifier.testTag("root-tab-label-$name"),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (active) MaterialTheme.colorScheme.onSurface
+            style = tabLabelStyle(active, MaterialTheme.typography.labelMedium),
+            color = if (active) selectedTabText()
               else MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
@@ -1473,15 +1507,17 @@ internal fun HeyReadBottomBar(
       Modifier.fillMaxSize().padding(top = 6.dp, bottom = 10.dp),
       contentAlignment = Alignment.Center,
     ) {
+      val glass = LocalBarGlass.current
       val barWidth = (maxWidth * 0.74f).coerceIn(200.dp, 420.dp).coerceAtMost(maxWidth)
       Surface(
         modifier = Modifier.width(barWidth).fillMaxHeight().testTag("heyread-bottom-tabs"),
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (glass == null) MaterialTheme.colorScheme.surfaceContainerHigh else androidx.compose.ui.graphics.Color.Transparent,
         shadowElevation = 5.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
       ) {
-        Row(Modifier.fillMaxSize().padding(4.dp).selectableGroup().testTag("floating-bottom-bar")) {
+        Row(Modifier.fillMaxSize().glassBackground(glass, MaterialTheme.colorScheme.surfaceContainerHigh)
+          .padding(4.dp).selectableGroup().testTag("floating-bottom-bar")) {
           tabs.forEach { (name, label, icon) ->
             val selected = route == name
             val tint =
@@ -1496,11 +1532,11 @@ internal fun HeyReadBottomBar(
             ) {
               RootTabCapsule(selected, motionEnabled, name, floating = true)
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(icon, null, Modifier.size(22.dp).testTag("root-tab-icon-$name"), tint = tint)
+                Icon(icon, null, Modifier.size(22.dp).miuixTabIcon(selected, motionEnabled).testTag("root-tab-icon-$name"), tint = tint)
                 Text(
                   label,
                   modifier = Modifier.testTag("root-tab-label-$name"),
-                  style = MaterialTheme.typography.labelSmall,
+                  style = tabLabelStyle(selected, MaterialTheme.typography.labelSmall),
                   color = tint,
                   maxLines = 1,
                 )
@@ -1514,7 +1550,7 @@ internal fun HeyReadBottomBar(
   }
   Surface(
     modifier = Modifier.fillMaxWidth().testTag("heyread-bottom-tabs"),
-    color = MaterialTheme.colorScheme.surface,
+    color = if (LocalMiuix.current) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
   ) {
     Column(Modifier.fillMaxWidth()) {
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1537,19 +1573,19 @@ internal fun HeyReadBottomBar(
                 Icon(
                   icon,
                   contentDescription = null,
-                  modifier = Modifier.align(Alignment.Center).testTag("root-tab-icon-$routeName"),
+                  modifier = Modifier.align(Alignment.Center).miuixTabIcon(selected, motionEnabled).testTag("root-tab-icon-$routeName"),
                   tint =
                     if (selected) MaterialTheme.colorScheme.onSecondaryContainer
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              Spacer(Modifier.height(4.dp))
+              Spacer(Modifier.height(if (LocalMiuix.current) 2.dp else 4.dp))
               Text(
                 label,
                 modifier = Modifier.testTag("root-tab-label-$routeName"),
-                style = MaterialTheme.typography.labelSmall,
+                style = tabLabelStyle(selected, MaterialTheme.typography.labelSmall),
                 color =
-                  if (selected) MaterialTheme.colorScheme.onSurface
+                  if (selected) selectedTabText()
                   else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
@@ -1647,6 +1683,7 @@ private fun RootTabCapsule(
   route: String,
   floating: Boolean = false,
 ) {
+  if (cn.heyread.app.ui.theme.LocalMiuix.current) return
   val color = MaterialTheme.colorScheme.secondaryContainer
   val shape = RoundedCornerShape(50)
   if (!motionEnabled) {

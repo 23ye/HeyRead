@@ -6,10 +6,18 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -177,6 +185,96 @@ class ContentBlockingListSurfacesTest {
       "A successful manual page must not immediately auto-request another page",
       runCatching { compose.waitUntil(750) { offsets.size > 2 } }.isSuccess,
     )
+  }
+
+  @Test
+  fun foldersKeepOffsetAndOfferManagementAndCyConfirmation() {
+    val account = AccountViewModel(IsolatedSessionApplication(compose.activity.applicationContext))
+    compose.activityRule.scenario.onActivity { owner.put("folder-test", account) }
+    val folders = (1..10).map { cn.heyread.app.data.account.CloudFolder(it.toString(), "分类 $it") }
+    val row = story("42", "同一篇文章").copy(source = Source.HEYBOX,
+      cyRecord = cn.heyread.app.data.model.CyRecord("82", "插眼留言", false, "", "", ""))
+    val state = mutableStateOf(AccountUiState(
+      session = AccountSession("synthetic", "synthetic-user", "合成读者", ""),
+      loadingSession = false, cloudFavorites = listOf(row.copy(cyRecord = null)),
+      favoritesHasMore = false, cloudMode = "favorites", folders = folders,
+    ))
+    compose.setContent {
+      HeyReadTheme("light", motionEnabled = false) {
+        ProvideContentBlockingContext(context()) {
+          AccountLibraryScreen(state.value, account, {}, {}, noImages = true, scrollChromeEnabled = true)
+        }
+      }
+    }
+    val add = compose.onNodeWithTag("add-favorite-folder")
+    add.performScrollTo().performClick()
+    compose.onNodeWithText("新增").assertIsDisplayed()
+    compose.onNodeWithText("取消").performClick()
+    val chip = compose.onNodeWithTag("folder-10", useUnmergedTree = true)
+    val x = chip.fetchSemanticsNode().boundsInRoot.left
+    chip.performTouchInput { longClick() }
+    compose.onNodeWithText("保存名称").assertIsDisplayed()
+    compose.onNodeWithText("删除收藏夹").performClick()
+    compose.onNodeWithText("确认删除").assertIsDisplayed()
+    compose.onNodeWithText("取消").performClick()
+    compose.onNodeWithText("取消").performClick()
+    compose.runOnIdle { state.value = state.value.copy(cloudFolderId = "10", cloudFavorites = emptyList(), cloudLoading = true) }
+    compose.waitForIdle()
+    assertEquals(x, chip.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left, 1f)
+    compose.runOnIdle { state.value = state.value.copy(cloudFolderId = cn.heyread.app.data.account.CY_SCOPE,
+      cloudLoading = false, cloudFavorites = listOf(row, row.copy(cyRecord = row.cyRecord!!.copy(commentId = "83"))),
+      favoriteSelection = setOf("82")) }
+    compose.onNodeWithTag("cy-record-82").assertIsDisplayed()
+    compose.onNodeWithContentDescription("取消 CY").performClick()
+    compose.onNodeWithText("确认取消 CY").assertIsDisplayed()
+    compose.onNodeWithText("返回").performClick()
+  }
+
+  @Test
+  fun favoriteToolsFloatAboveLastCardAndRemovalRequiresConfirmation() {
+    val account = AccountViewModel(IsolatedSessionApplication(compose.activity.applicationContext))
+    compose.activityRule.scenario.onActivity { owner.put("selection-account", account) }
+    val rows = (1..10).map { index ->
+      story(index.toString(), "旅行笔记 · 第 ${index} 站").copy(
+        source = Source.HEYBOX, author = "山野手记", date = "昨天",
+        excerpt = "沿着山道穿过松林，傍晚抵达湖边。",
+      )
+    }
+    val state = AccountUiState(
+      session = AccountSession("synthetic", "synthetic-user", "合成读者", ""),
+      loadingSession = false, cloudFavorites = rows, favoriteSelection = setOf("9"),
+      favoritesHasMore = false, cloudMode = "favorites",
+      folders = listOf(cn.heyread.app.data.account.CloudFolder("2", "游记")),
+    )
+    compose.setContent {
+      HeyReadTheme("light", accent = "blue", motionEnabled = false) {
+        ProvideContentBlockingContext(context(applyToFavorites = false)) {
+          AccountLibraryScreen(state, account, {}, {}, noImages = true)
+        }
+      }
+    }
+    val tools = compose.onNodeWithTag("favorite-floating-tools")
+    val position = tools.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val list = compose.onNodeWithTag("account-library-list")
+    list.performScrollToIndex(11)
+    compose.waitForIdle()
+    assertEquals(position, tools.fetchSemanticsNode().boundsInRoot)
+    val last = compose.onNodeWithTag("home-card-A-10").assertIsDisplayed().fetchSemanticsNode()
+    org.junit.Assert.assertTrue(last.boundsInRoot.bottom <= position.top)
+    if (InstrumentationRegistry.getArguments().getString("preview") == "true") {
+      val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+      val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+      java.io.File(cache, "favorite-list.png").outputStream().use {
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+      }
+    }
+    compose.onNodeWithContentDescription("移动到收藏夹").performClick()
+    compose.onNodeWithText("游记").performClick()
+    compose.onNodeWithText("移动 1 篇文章？").assertIsDisplayed()
+    compose.onNodeWithText("返回").performClick()
+    compose.onNodeWithContentDescription("取消收藏").performClick()
+    compose.onNodeWithText("确认取消收藏").assertIsDisplayed()
+    compose.onNodeWithText("返回").performClick()
   }
 
   @Test

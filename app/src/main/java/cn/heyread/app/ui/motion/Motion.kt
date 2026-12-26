@@ -142,6 +142,7 @@ fun Modifier.pressScaleClick(enabled: Boolean = true, onClick: () -> Unit): Modi
     return this.clickable(enabled = enabled, onClick = onClick)
   }
   val source = remember { MutableInteractionSource() }
+  val pressedScale = if (cn.heyread.app.ui.theme.LocalMiuix.current) .985f else .975f
   val pressed by source.collectIsPressedAsState()
   val transition = updateTransition(pressed, label = "press-scale")
   val scale =
@@ -154,7 +155,7 @@ fun Modifier.pressScaleClick(enabled: Boolean = true, onClick: () -> Unit): Modi
           },
           label = "press-scale",
       ) { isPressed ->
-        if (isPressed) 0.975f else 1f
+        if (isPressed) pressedScale else 1f
       }
   MotionFrameRateHint(transition.isRunning)
   return this.graphicsLayer {
@@ -176,10 +177,13 @@ fun PressScaleColumn(
     enabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    scaleOnPress: Boolean = true,
+    longClickLabel: String = "屏蔽内容",
     content: @Composable ColumnScope.() -> Unit,
 ) {
-  val motionEnabled = LocalMotionEnabled.current && enabled
+  val motionEnabled = LocalMotionEnabled.current && enabled && scaleOnPress
   val interactionSource = if (motionEnabled) remember { MutableInteractionSource() } else null
+  val pressedScale = if (cn.heyread.app.ui.theme.LocalMiuix.current) .985f else .975f
   val pressed = if (motionEnabled) interactionSource!!.collectIsPressedAsState().value else false
   val transition =
       if (motionEnabled) updateTransition(pressed, label = "press-scale-column") else null
@@ -193,7 +197,7 @@ fun PressScaleColumn(
           },
           label = "press-scale-column",
       ) { isPressed ->
-        if (isPressed) 0.975f else 1f
+        if (isPressed) pressedScale else 1f
       } ?: remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
   transition?.let { MotionFrameRateHint(it.isRunning) }
   var coordinates by remember { androidx.compose.runtime.mutableStateOf<LayoutCoordinates?>(null) }
@@ -240,7 +244,7 @@ fun PressScaleColumn(
             interactionSource = interactionSource,
             indication = LocalIndication.current,
             onClick = onClick,
-            onLongClickLabel = "屏蔽内容",
+            onLongClickLabel = longClickLabel,
             onLongClick = onLongClick,
         )
       }

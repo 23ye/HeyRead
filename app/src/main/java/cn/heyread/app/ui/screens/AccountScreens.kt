@@ -1,6 +1,9 @@
 package cn.heyread.app.ui.screens
 
 import cn.heyread.app.ui.components.LocalScrollEdges
+import cn.heyread.app.navigation.LocalFloatingBarInset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.ui.platform.testTag
@@ -57,7 +60,8 @@ import cn.heyread.app.ui.motion.StaggeredCard
 import cn.heyread.app.ui.motion.cancelSharedCoverOnScroll
 import cn.heyread.app.ui.motion.pageInputGate
 import cn.heyread.app.ui.motion.rememberFirstVisibleBatch
-import cn.heyread.app.viewmodel.canManageFavorite
+import cn.heyread.app.viewmodel.managementId
+import cn.heyread.app.data.account.CY_SCOPE
 import cn.heyread.app.viewmodel.AccountUiState
 import cn.heyread.app.viewmodel.AccountViewModel
 import com.google.zxing.BarcodeFormat
@@ -286,18 +290,21 @@ fun AccountLibraryScreen(
       listState = listState,
     )
   val selecting = !history && (state.favoriteSelection.isNotEmpty() || state.favoriteBatchBusy)
-  val eligible = remember(blocking.items, history) {
-    if (history) emptySet() else blocking.items.filter { it.canManageFavorite() }.map { it.id }.toSet()
+  val folderScroll = rememberScrollState()
+  val cy = state.cloudFolderId == CY_SCOPE
+  val eligible = remember(blocking.items, history, cy) {
+    if (history) emptySet() else blocking.items.mapNotNull { it.managementId(cy) }.toSet()
   }
   fun toggleFavorite(story: Story) {
-    if (story.id !in eligible || state.favoriteBatchBusy) return
+    val id = story.managementId(cy) ?: return
+    if (id !in eligible || state.favoriteBatchBusy) return
     val ids = state.favoriteSelection
-    account.setFavoriteSelection(if (story.id in ids) ids - story.id else ids + story.id)
+    account.setFavoriteSelection(if (id in ids) ids - id else ids + id)
   }
   androidx.activity.compose.BackHandler(enabled = selecting && isCurrentPage) {
     if (!state.favoriteBatchBusy) account.setFavoriteSelection(emptySet())
   }
-  LaunchedEffect(state.cloudFolderId, state.favoriteQuery, history) {
+  LaunchedEffect(state.favoriteQuery, history) {
     if (!history && isCurrentPage && (state.cloudFavorites.isEmpty() || state.cloudLoading))
       listState.scrollToItem(0)
   }
@@ -390,31 +397,31 @@ fun AccountLibraryScreen(
       .background(MaterialTheme.colorScheme.background)
       .pageInputGate(isCurrentPage),
     topBar = {
-      if (selecting) FavoriteSelectionBar(state, account, eligible)
-      else PageTopBar(title, isRoot = isRoot, onBack = onBack)
+      PageTopBar(title, isRoot = isRoot, onBack = {
+        if (!selecting) onBack()
+        else if (!state.favoriteBatchBusy) account.setFavoriteSelection(emptySet())
+      })
     },
   ) { topOverlayHeight ->
     val pullState = rememberPullToRefreshState()
-    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+    ReaderRefreshBox(
       isRefreshing = state.cloudRefreshing,
       state = pullState,
-      indicator = {
-        PullToRefreshDefaults.Indicator(
-          state = pullState,
-          isRefreshing = state.cloudRefreshing,
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = topOverlayHeight),
-        )
-      },
+      failed = state.cloudError != null, topInset = topOverlayHeight,
       onRefresh = {
         chrome.show()
         if (!selecting && !state.favoriteScanning) account.refreshCloud()
       },
       modifier = Modifier.weight(1f),
     ) {
+      val density = LocalDensity.current
+      val bottom = LocalScrollEdges.current.bottom + LocalFloatingBarInset.current
+      var toolbarHeight by remember { mutableIntStateOf(0) }
+      val clearance = if (selecting) with(density) { toolbarHeight.toDp() } else 0.dp
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(chromeConnection).testTag("account-library-list"),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 24.dp, bottom = 24.dp + LocalScrollEdges.current.bottom),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = topOverlayHeight + 24.dp, bottom = 24.dp + bottom + clearance),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         if (blocking.loading || blocking.error != null || blocking.matchedCount > 0) {
@@ -430,14 +437,14 @@ fun AccountLibraryScreen(
           item { Button(onClick = onLogin) { Text("登录小黑盒") } }
         } else {
           if (!history) item(key = "favorite-controls") {
-            FavoriteBrowserControls(state, account, selecting)
+            FavoriteBrowserControls(state, account, selecting || state.folderBusy, folderScroll)
           }
           item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
               Text(
                 if (history) "来自小黑盒账号" else if (state.favoriteQuery.isNotEmpty())
                   "「" + state.favoriteQuery + "」匹配 " + stories.size + " 篇 · 小黑盒收藏"
-                else if (state.cloudFolderId == cn.heyread.app.data.account.CY_SCOPE) "小黑盒 CY · 插眼记录"
+                else if (state.cloudFolderId == cn.heyread.app.data.account.CY_SCOPE) "小黑盒 CY · 长按记录可多选取消插眼"
                 else "小黑盒收藏 · 长按文章可多选",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -466,7 +473,13 @@ fun AccountLibraryScreen(
             story ->
             StaggeredCard(story.libraryKey, firstBatch, animatedKeys, motion) {
               if (story.cyRecord != null) {
-                CyRecordCard(story, story.cyRecord, noImages) { onOpen(story.copy(cyRecord = null)) }
+                val id = story.managementId(true)
+                CyRecordCard(
+                  story, story.cyRecord, noImages,
+                  checked = if (selecting) id in state.favoriteSelection else null,
+                  toggle = if (id in eligible && !state.favoriteBatchBusy && !state.favoriteScanning)
+                    ({ toggleFavorite(story) }) else null,
+                ) { onOpen(story.copy(cyRecord = null)) }
                 return@StaggeredCard
               }
               val displayStory =
@@ -477,13 +490,6 @@ fun AccountLibraryScreen(
                     story.copy(author = "作者资料暂不可用")
                   else -> story
                 }
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selecting) Checkbox(
-                  checked = story.id in state.favoriteSelection,
-                  enabled = !state.favoriteBatchBusy && story.id in eligible,
-                  onCheckedChange = { toggleFavorite(story) },
-                )
-                Box(Modifier.weight(1f)) {
               HomeStoryCard(
                 story = displayStory,
                 layout = homeLayout,
@@ -494,9 +500,9 @@ fun AccountLibraryScreen(
                 selected = if (selecting) story.id in state.favoriteSelection
                   else "${story.source}:${story.id}" == selectedStoryIdentity,
                 onManageFavorite = if (history) null else ({ toggleFavorite(story) }),
+                favoriteChecked = if (selecting) story.id in state.favoriteSelection else null,
+                favoriteEnabled = !state.favoriteBatchBusy && story.id in eligible,
               )
-                }
-              }
             }
           }
           if (hasMore && (stories.isNotEmpty() || !history && !state.cloudLoading && state.cloudError == null))
@@ -516,6 +522,21 @@ fun AccountLibraryScreen(
                   Text("加载更多")
                 }
             }
+        }
+      }
+      val animateTools = cn.heyread.app.ui.theme.LocalMiuix.current &&
+        cn.heyread.app.ui.motion.LocalMotionEnabled.current
+      androidx.compose.animation.AnimatedVisibility(
+        visible = selecting,
+        modifier = Modifier.align(Alignment.BottomStart),
+        enter = if (animateTools) androidx.compose.animation.fadeIn() +
+          androidx.compose.animation.slideInVertically { it / 2 } else androidx.compose.animation.EnterTransition.None,
+        exit = if (animateTools) androidx.compose.animation.fadeOut() +
+          androidx.compose.animation.slideOutVertically { it / 2 } else androidx.compose.animation.ExitTransition.None,
+      ) {
+        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp)
+          .onSizeChanged { toolbarHeight = it.height }) {
+          FavoriteSelectionBar(state, account, eligible)
         }
       }
     }

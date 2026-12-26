@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +44,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +54,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import cn.heyread.app.ui.theme.LocalMiuix
+import cn.heyread.app.ui.theme.LocalStyleChange
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -71,6 +79,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -151,6 +161,7 @@ fun MineSettingsContent(
         SettingsCategory.entries.firstOrNull { it.name == selected }
       }
     else null
+  val overviewScroll = rememberScrollState()
   val category = localCategory
   BackHandler(enabled = category != null && isCurrentPage) { selectedCategoryName = null }
   Column(Modifier.fillMaxSize().testTag("mine-settings-root")) {
@@ -158,6 +169,7 @@ fun MineSettingsContent(
       PageTopBar(
         category?.title ?: "我的",
         isRoot = category == null,
+        scrolled = LocalMiuix.current && category == null && overviewScroll.canScrollBackward,
         onBack = { selectedCategoryName = null },
       )
     }
@@ -165,7 +177,7 @@ fun MineSettingsContent(
       stateHolder.SaveableStateProvider(category?.name ?: "overview") {
         if (category == null) {
           SettingsOverviewScreen(
-            account = account,
+            overviewScroll = overviewScroll,            account = account,
             ui = ui,
             onLogin = onLogin,
             onLogout = onLogout,
@@ -226,12 +238,13 @@ fun SettingsOverviewScreen(
   onCategory: (SettingsCategory) -> Unit,
   onOpenOwnProfile: () -> Unit = {},
   selectedCategory: SettingsCategory? = null,
+  overviewScroll: ScrollState = rememberScrollState(),
 ) {
   Column(
     Modifier.fillMaxWidth()
       .systemBarFade(LocalScrollEdges.current, null)
       .testTag("settings-overview")
-      .verticalScroll(rememberScrollState())
+      .verticalScroll(overviewScroll)
       .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 14.dp + LocalFloatingBarInset.current + LocalScrollEdges.current.bottom),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
@@ -256,27 +269,37 @@ fun SettingsOverviewScreen(
         )
       }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      GroupHeading("设置")
-      SettingsGroup {
-        SettingsCategory.entries.forEachIndexed { index, category ->
-          if (index > 0) GroupDivider()
-          val icon =
-            when (category) {
-              SettingsCategory.Appearance -> Icons.Filled.Settings
-              SettingsCategory.Links, SettingsCategory.Data -> Icons.Filled.Settings
-              SettingsCategory.ContentBlocking -> Icons.Filled.Settings
-              SettingsCategory.LocalHistory -> Icons.Filled.DateRange
-              SettingsCategory.About -> Icons.Filled.Info
-            }
-          SettingsRow(
-            icon = { Icon(icon, null) },
-            title = category.title,
-            subtitle = categorySummary(category, ui),
-            tag = "settings-category-${categoryTag(category)}",
-            selected = selectedCategory == category,
-            onClick = { onCategory(category) },
-          )
+    val groups = remember {
+      listOf(
+        "阅读与浏览" to listOf(SettingsCategory.Appearance, SettingsCategory.Links, SettingsCategory.ContentBlocking),
+        "数据与记录" to listOf(SettingsCategory.Data, SettingsCategory.LocalHistory),
+        "应用信息" to listOf(SettingsCategory.About),
+      )
+    }
+    groups.forEach { (heading, categories) ->
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        GroupHeading(heading)
+        SettingsGroup {
+          categories.forEachIndexed { index, category ->
+            if (index > 0) GroupDivider()
+            val icon =
+              when (category) {
+                SettingsCategory.Appearance -> Icons.Filled.Settings
+                SettingsCategory.Links -> Icons.Filled.Share
+                SettingsCategory.Data -> Icons.Filled.Build
+                SettingsCategory.ContentBlocking -> Icons.Filled.Close
+                SettingsCategory.LocalHistory -> Icons.Filled.DateRange
+                SettingsCategory.About -> Icons.Filled.Info
+              }
+            SettingsRow(
+              icon = { Icon(icon, null) },
+              title = category.title,
+              subtitle = categorySummary(category, ui),
+              tag = "settings-category-${categoryTag(category)}",
+              selected = selectedCategory == category,
+              onClick = { onCategory(category) },
+            )
+          }
         }
       }
     }
@@ -802,6 +825,38 @@ private fun ReadingTypographySettings(
   }
 }
 
+// The Slider above this drawing owns touch, keyboard and accessibility semantics.
+@Composable
+private fun ReadingSliderTrack(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int) {
+  val colors = MaterialTheme.colorScheme
+  val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+  val white = androidx.compose.ui.graphics.Color.White
+  androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+    val radius = size.height / 2f
+    val travel = (size.width - size.height).coerceAtLeast(0f)
+    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+    fun x(t: Float) = radius + travel * (if (rtl) 1f - t else t)
+    fun track(end: Float, color: androidx.compose.ui.graphics.Color) {
+      val start = androidx.compose.ui.geometry.Offset(x(0f), radius)
+      drawLine(color, start, androidx.compose.ui.geometry.Offset(x(end), radius),
+        strokeWidth = size.height, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+      if (end == 0f) drawCircle(color, radius, start)
+    }
+    track(1f, colors.surfaceContainerHigh)
+    track(fraction, colors.primary)
+    val intervals = steps + 1
+    val dot = minOf(3.5.dp.toPx(), travel / intervals / 4f)
+    for (index in 0..intervals) {
+      val point = index.toFloat() / intervals
+      drawCircle(
+        if (point <= fraction) white.copy(alpha = .32f) else colors.onSurfaceVariant.copy(alpha = .16f),
+        dot, androidx.compose.ui.geometry.Offset(x(point), radius),
+      )
+    }
+    drawCircle(white, 10.dp.toPx(), androidx.compose.ui.geometry.Offset(x(fraction), radius))
+  }
+}
+
 @Composable
 private fun PreferenceSlider(
   title: String,
@@ -845,27 +900,38 @@ private fun PreferenceSlider(
       Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
       Text(valueLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Slider(
-      value = value,
-      onValueChange = {
-        if (cancelledDrag && activeDrag == null) cancelledDrag = false
-        onValueChange(it)
-      },
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(testTag),
-      interactionSource = interactionSource,
-      enabled = true,
-      valueRange = valueRange,
-      steps = steps,
-      onValueChangeFinished = {
-        scope.launch {
-          yield()
-          withFrameNanos {}
-          if (!cancelledDrag) latestOnFinished(false)
-          cancelledDrag = false
-          activeDrag = null
-        }
-      },
-    )
+    val miuix = LocalMiuix.current
+    val feedback = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+      if (miuix) {
+        ReadingSliderTrack(value, valueRange, steps)
+      }
+      Slider(
+        value = value,
+        onValueChange = {
+          if (cancelledDrag && activeDrag == null) cancelledDrag = false
+          if (miuix && activeDrag != null && it != value) {
+            feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+          }
+          onValueChange(it)
+        },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(testTag)
+          .then(if (miuix) Modifier.graphicsLayer { alpha = 0f } else Modifier),
+        interactionSource = interactionSource,
+        enabled = true,
+        valueRange = valueRange,
+        steps = steps,
+        onValueChangeFinished = {
+          scope.launch {
+            yield()
+            withFrameNanos {}
+            if (!cancelledDrag) latestOnFinished(false)
+            cancelledDrag = false
+            activeDrag = null
+          }
+        },
+      )
+    }
     Text(
       rangeLabel,
       style = MaterialTheme.typography.bodySmall,
@@ -918,6 +984,13 @@ private fun AppearanceSettings(
   onRemoveFont: (String) -> Unit,
   importEnabled: Boolean,
 ) {
+  val miuix = LocalMiuix.current
+  val changeStyle = LocalStyleChange.current
+  SettingsGroup {
+    SectionLabel("界面风格")
+    OptionRow("settings-style-md3", "Material Design 3 (MD3)", !miuix) { changeStyle(false) }
+    OptionRow("settings-style-miuix", "Miuix", miuix) { changeStyle(true) }
+  }
   ReadingTypographySettings(
     ui,
     onReadingPreferencesChange,
@@ -953,6 +1026,35 @@ private fun AppearanceSettings(
   }
   SettingsGroup {
     SectionLabel("主题色")
+    if (miuix) {
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+        ToggleRow(
+          "settings-miuix-glass",
+          "玻璃效果",
+          "模糊悬浮底栏和文章操作按钮背后的内容",
+          ui.miuixGlass,
+          cn.heyread.app.ui.theme.LocalGlassChange.current,
+        )
+        GroupDivider()
+      }
+      ToggleRow(
+        "settings-miuix-haptics",
+        "触觉反馈",
+        "下拉达到刷新阈值及操作控件时提供振动反馈",
+        ui.miuixHaptics,
+        cn.heyread.app.ui.theme.LocalHapticsChange.current,
+      )
+      GroupDivider()
+      ToggleRow(
+        "settings-miuix-monet",
+        "使用主题色（Monet）",
+        if (ui.miuixMonet) "使用下方选择的主题色" else "使用 Miuix 默认配色",
+        ui.miuixMonet,
+        cn.heyread.app.ui.theme.LocalMonetChange.current,
+      )
+      if (!ui.miuixMonet) return@SettingsGroup
+      GroupDivider()
+    }
     val accents =
       listOf(
         "classic" to "经典黄",
@@ -973,7 +1075,7 @@ private fun AppearanceSettings(
       }
     }
   }
-  ui.themeNotice?.let { NoticeCard(it, error = true) }
+  if (!miuix || ui.miuixMonet) ui.themeNotice?.let { NoticeCard(it, error = true) }
   SettingsGroup {
     ToggleRow("settings-motion", "界面动效", "页面转场、列表入场和按压反馈", ui.motionEnabled, onMotionChange)
     GroupDivider()
@@ -1022,7 +1124,30 @@ private fun AppearanceSettings(
       onScrollChromeEnabledChange,
     )
     GroupDivider()
-    Column(Modifier.selectableGroup()) {
+    if (LocalMiuix.current) {
+      val scopes = listOf("top" to "仅顶栏", "bottom" to "仅底栏", "both" to "顶栏和底栏")
+      var expanded by remember { mutableStateOf(false) }
+      Box {
+        top.yukonga.miuix.kmp.extra.SuperArrow(
+          title = "自动收起范围",
+          rightText = scopes.firstOrNull { it.first == ui.scrollChromeScope }?.second,
+          enabled = ui.scrollChromeEnabled, onClick = { expanded = true },
+        )
+        androidx.compose.material3.DropdownMenu(
+          expanded = expanded && ui.scrollChromeEnabled, onDismissRequest = { expanded = false },
+          shape = MaterialTheme.shapes.medium,
+          containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+          scopes.forEach { (value, label) ->
+            androidx.compose.material3.DropdownMenuItem(
+              text = { Text(label) }, modifier = Modifier.testTag("settings-scroll-chrome-$value"),
+              trailingIcon = { if (value == ui.scrollChromeScope) Text("✓") },
+              onClick = { expanded = false; onScrollChromeScopeChange(value) },
+            )
+          }
+        }
+      }
+    } else Column(Modifier.selectableGroup()) {
       listOf("top" to "仅顶栏", "bottom" to "仅底栏", "both" to "顶栏和底栏").forEach { (value, label) ->
         OptionRow(
           "settings-scroll-chrome-$value",
@@ -1172,7 +1297,7 @@ private fun AboutSettings() {
   SettingsGroup {
     SectionLabel("关于盒阅")
     Text("盒阅是独立第三方阅读客户端，与小黑盒无隶属关系。", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-    HorizontalDivider(
+    if (!LocalMiuix.current) HorizontalDivider(
       Modifier.padding(horizontal = 16.dp),
       color = MaterialTheme.colorScheme.outlineVariant,
     )
@@ -1200,13 +1325,22 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
   Text(
     text,
     modifier.padding(start = 16.dp, top = 14.dp, bottom = 8.dp),
-    style = MaterialTheme.typography.titleSmall,
+    style = if (LocalMiuix.current) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
+    color = if (LocalMiuix.current) MaterialTheme.colorScheme.onSurfaceVariant else androidx.compose.ui.graphics.Color.Unspecified,
     fontWeight = FontWeight.SemiBold,
   )
 }
 
 @Composable
 private fun SettingsGroup(content: @Composable () -> Unit) {
+  if (LocalMiuix.current) {
+    top.yukonga.miuix.kmp.basic.Card(
+      modifier = Modifier.fillMaxWidth(),
+      cornerRadius = 20.dp,
+      insideMargin = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+    ) { content() }
+    return
+  }
   Surface(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(22.dp),
@@ -1218,8 +1352,12 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
 
 @Composable
 private fun GroupDivider() {
+  if (LocalMiuix.current) {
+    Spacer(Modifier.heightIn(min = 6.dp))
+    return
+  }
   HorizontalDivider(
-    Modifier.padding(start = 68.dp, end = 14.dp),
+    Modifier.padding(start = 68.dp, end = 16.dp),
     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f),
   )
 }
@@ -1233,6 +1371,19 @@ private fun SettingsRow(
   selected: Boolean = false,
   onClick: () -> Unit,
 ) {
+  if (LocalMiuix.current) {
+    top.yukonga.miuix.kmp.extra.SuperArrow(
+      title = title, summary = subtitle, onClick = onClick,
+      modifier = Modifier.fillMaxWidth().testTag(tag).semantics { this.selected = selected }
+        .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
+      leftAction = {
+        Box(Modifier.padding(end = 12.dp).size(40.dp)
+          .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.small),
+          contentAlignment = Alignment.Center) { icon() }
+      },
+    )
+    return
+  }
   Row(
     Modifier.fillMaxWidth()
       .heightIn(min = 68.dp)
@@ -1251,7 +1402,9 @@ private fun SettingsRow(
         .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)),
       contentAlignment = Alignment.Center,
     ) {
-      icon()
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSecondaryContainer
+      ) { icon() }
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -1287,7 +1440,7 @@ private fun OptionRow(
       .padding(horizontal = 12.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    RadioButton(selected = selected, onClick = null, enabled = enabled)
+    if (!LocalMiuix.current) RadioButton(selected = selected, onClick = null, enabled = enabled)
     Column(Modifier.weight(1f).padding(start = 8.dp)) {
       Text(title, fontWeight = FontWeight.Medium)
       subtitle?.let {
@@ -1297,6 +1450,21 @@ private fun OptionRow(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
+    }
+    if (LocalMiuix.current) {
+      val check = androidx.compose.animation.core.animateFloatAsState(
+        if (selected) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(if (LocalMotionEnabled.current) 160 else 0),
+        label = "option-check",
+      )
+      Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(end = 8.dp)
+          .clearAndSetSemantics {}
+          .graphicsLayer {
+            alpha = check.value
+            scaleX = .75f + check.value * .25f
+            scaleY = scaleX
+          })
     }
   }
 }
@@ -1309,20 +1477,30 @@ private fun ToggleRow(
   checked: Boolean,
   onChange: (Boolean) -> Unit,
 ) {
+  val miuix = LocalMiuix.current
+  val action = if (miuix) Modifier.testTag(tag).toggleable(
+    value = checked, role = Role.Switch, onValueChange = onChange,
+  ) else Modifier
   Row(
-    Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+    Modifier.fillMaxWidth().heightIn(min = 64.dp).then(action)
+      .padding(horizontal = 16.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Column(Modifier.weight(1f)) {
-      Text(title, fontWeight = FontWeight.SemiBold)
+      Text(title, fontWeight = if (miuix) FontWeight.Medium else FontWeight.SemiBold)
       Text(
         subtitle,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
-    Switch(
+    if (miuix) {
+      Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        if (LocalMotionEnabled.current) top.yukonga.miuix.kmp.basic.Switch(checked, onChange)
+        else Switch(checked, null)
+      }
+    } else Switch(
       checked,
       onChange,
       modifier = Modifier.semantics { contentDescription = title }.testTag(tag),

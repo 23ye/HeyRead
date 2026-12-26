@@ -59,7 +59,7 @@ internal fun FolderPicker(saved: Boolean, load: suspend () -> List<CloudFolder>,
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { message = "无法读取小黑盒收藏夹，请检查登录后重新打开" }
   }
-  AlertDialog(
+  cn.heyread.app.ui.components.ReaderDialog(
     onDismissRequest = { if (!busy) close() },
     title = { Text("收藏到小黑盒") },
     text = {

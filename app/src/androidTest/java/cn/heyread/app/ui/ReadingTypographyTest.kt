@@ -146,7 +146,7 @@ class ReadingTypographyTest {
       )
     val commits = mutableListOf<ReadingPreferences>()
     compose.setContent {
-      HeyReadTheme("light") {
+      HeyReadTheme("light", miuix = true) {
         SettingsCategoryScreen(
           category = SettingsCategory.Appearance,
           ui = ui.value,
@@ -240,7 +240,7 @@ class ReadingTypographyTest {
     val ui = mutableStateOf(UiState(readingPreferences = ReadingPreferences()))
     val commits = mutableListOf<ReadingPreferences>()
     compose.setContent {
-      HeyReadTheme("light") {
+      HeyReadTheme("light", miuix = true) {
         SettingsCategoryScreen(
           category = SettingsCategory.Appearance,
           ui = ui.value,

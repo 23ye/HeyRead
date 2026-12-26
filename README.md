@@ -1,6 +1,10 @@
 # 盒阅 · HeyRead
 
-### 1.39 使用提示
+### 1.40.0 使用提示
+
+- 打开「我的 → 外观与阅读体验」即可切换 Miuix 或 Material Design 3。启用 Miuix 后，可分别设置主题色、触觉反馈和玻璃效果。玻璃效果需要 Android 12 及以上和硬件加速。
+- 拖动字号、行高或段间距滑条可实时预览，松手后保存。
+- 长按自建收藏夹可以改名或删除，滑到分类末尾可以新增。长按收藏卡片或 CY 记录可进入多选。
 
 - 在平板上可单独启用固定侧边栏。链接接管设置可检测系统授权、打开系统设置并测试跳转。
 - 通过系统分享、剪贴板或搜索框打开支持的小黑盒链接。登录后可双击正文非交互区域点赞，长按收藏选择或新建收藏夹。
@@ -17,7 +21,7 @@
 
 一款使用 Kotlin 与 Jetpack Compose 构建的 Android 游戏阅读客户端。汇集小黑盒内容与 Steam 游戏公告，提供原生阅读、个性化排版和适配手机／平板的浏览体验。
 
-Android 8.0+ · Jetpack Compose · Material 3 · MIT
+Android 8.0+ · Jetpack Compose · Material 3 / Miuix · MIT
 
 盒阅是独立第三方项目，与小黑盒、Valve 或 Google 无隶属关系。
 
@@ -171,6 +175,8 @@ Release 构建使用 `assembleRelease`，已启用 R8 和资源压缩；公开�
 版本变化可查看 [更新日志](CHANGELOG.md)。
 
 ## 许可证与致谢
+
+[Miuix](https://github.com/compose-miuix-ui/miuix) 提供可选界面组件，遵循 [Apache License 2.0](LICENSES/Miuix-Apache-2.0.txt)。
 
 项目原创源码采用 [MIT License](LICENSE)。内容、商标、字体和第三方依赖遵循各自的权利与许可，项目源码许可不替代这些权利。
 

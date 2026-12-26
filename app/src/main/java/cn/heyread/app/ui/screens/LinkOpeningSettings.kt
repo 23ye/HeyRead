@@ -99,7 +99,7 @@ internal fun LinkOpeningSettings() {
     if (error) Text("请从系统设置进入应用 → 盒阅 → 默认打开。", color = MaterialTheme.colorScheme.error)
     Card(Modifier.fillMaxWidth()) {
       samples.keys.forEachIndexed { index, host ->
-        if (index > 0) HorizontalDivider()
+        if (index > 0 && !cn.heyread.app.ui.theme.LocalMiuix.current) HorizontalDivider()
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
           Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(host, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -159,7 +159,7 @@ internal fun SharedTextActions() {
   if (!entering) message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
   if (entering) {
     fun close() { entering = false; draft = ""; message = null }
-    AlertDialog(
+    cn.heyread.app.ui.components.ReaderDialog(
       onDismissRequest = { close() },
       title = { Text("手动输入链接") },
       text = {
